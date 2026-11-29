@@ -243,6 +243,29 @@ check("fragments 数得出", len(summary.fragments(
     "- 随着OBS5.5的发布, [00:13]\n- 这次发布会最值得看的是价格 [00:20]\n")) == 1,
     summary.fragments("- 随着OBS5.5的发布, [00:13]\n- 这次发布会最值得看的是价格 [00:20]\n"))
 
+# 公式/板书：真实一集物理课的概览头两条是「2M下降 HM上升H」「V方等于3分之2GH」。
+# 它们是原文子串、带数字（打分 +3），但读起来不是句子。
+check("板书算公式", summary.formula_like("2M下降 HM上升H") is True, summary.formula_like("2M下降 HM上升H"))
+check("含公式的三段式算公式", summary.formula_like("V方等于3分之2GH") is True,
+      summary.formula_like("V方等于3分之2GH"))
+check("正常句子不是公式", summary.formula_like("游客周某从20米高的环顶掉了下去") is False,
+      summary.formula_like("游客周某从20米高的环顶掉了下去"))
+check("纯拉丁算公式", summary.formula_like("V = sqrt(2gh)") is True, summary.formula_like("V = sqrt(2gh)"))
+check("空串算公式", summary.formula_like("  ") is True)
+
+fseg = [{"start": 0.0, "end": 2.0, "text": "2M下降 HM上升H"},
+        {"start": 3.0, "end": 6.0, "text": "游客周某从20米高的环顶掉了下去"}]
+fmd, _, _, _, _ = summary.build(fseg, {"title": "f", "duration_sec": 6.0, "low_conf": set()},
+                                rules=RULES)
+overview = fmd.split("## 概览")[1].split("\n## ")[0]
+check("概览不拿公式当要点", "HM上升H" not in overview, overview)
+check("关键数字仍然收着公式", "HM上升H" in fmd.split("## 关键数字")[1], fmd)
+
+check("punctuation 算得对",
+      summary.punctuation([{"text": "你好。"}, {"text": "你好"}]) == 0.5,
+      summary.punctuation([{"text": "你好。"}, {"text": "你好"}]))
+check("punctuation 空输入 0", summary.punctuation([]) == 0.0)
+
 if FAIL:
     print("FAIL\n" + "\n".join(FAIL))
     sys.exit(1)

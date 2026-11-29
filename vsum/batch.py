@@ -200,7 +200,7 @@ def _run_parallel(urls, out_dir, model, language, pack, browser, headless, profi
     devs = _device_list(devices)
     if len(devs) < jobs:
         if not devices:
-            cards = len(hardware.probe())
+            cards = len(hardware.probe()[0])
             if cards:
                 print("! 并行 %d 条但没指定 --devices：探测到 %d 张卡，子进程都默认用第 0 张"
                       "（分卡要 --devices cuda:0,cuda:1）" % (jobs, cards))

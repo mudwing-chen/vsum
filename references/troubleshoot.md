@@ -41,6 +41,9 @@
 | `find` 没命中，但摘要里明明有这句 | 改过词之后 `find` 读的是 `segments.fixed.json`；要查原稿加 `--raw`。顺序：先 `fix --apply`，再自检 |
 | `warn: … 不可写，产物改落 …` | `-o` 目录写不了，vsum 已退回 `./out/<同名>`；把实际目录告诉用户，不要再换盘重试 |
 | `建不了可写的浏览器 profile 目录` | 默认、`%TEMP%`、当前目录三个候选都不可写；`--profile <可写目录>` 指定一个（换目录要重新扫码） |
+| `GPU 探测失败（<nvidia-smi 原文>）：卡在但用不了` | 驱动 / 权限问题，不是没有显卡（`nvidia-smi` 能跑就说明有卡但不可用）；修好之前按 CPU 跑，慢约一个数量级 |
+| `模型加载失败 … Could not determine home directory` | 进程没有 `HOME`/`USERPROFILE`（cron、systemd、服务账号、某些 nohup 包装）：设 `HF_HOME=<可写目录>`，或 `--model <本地模型目录>` |
+| 摘要概览里全是公式/板书（`2M下降 HM上升H`） | `summary.formula_bullets` / `summary.punctuation` 偏低：转写没有标点，摘要只能切碎片；读 `transcript.md` 自己写 |
 | 链接抓取报浏览器错误 | `vsum doctor` 看 `browser` 行；装 Chrome/Edge，或 `--browser` 指定 |
 | 代理干扰下载 | urllib **会**吃 `http_proxy` / `https_proxy`（老版本这里写反了）：不想走代理就 `set http_proxy=` 清掉；抖音直链下载也不吃 `--proxy` 参数，只认环境变量 |
 

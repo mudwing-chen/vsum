@@ -177,3 +177,27 @@ if FAIL:
         print("FAIL " + f)
     sys.exit(1)
 print("OK browser (%d checks)" % N[0])
+
+
+# selenium-manager 默认会往 plausible.io 报统计，和「默认不上传」直接冲突，
+# 而且它失败时会把 Error sending stats to Plausible 混进 vsum 的输出。
+import os as _os  # noqa: E402
+
+_orig = browser._selenium
+_os.environ.pop("SE_AVOID_STATS", None)
+
+
+def _boom():
+    raise browser.BrowserError("stop here")
+
+
+try:
+    browser._selenium = _boom
+    try:
+        browser.open_browser()
+    except browser.BrowserError:
+        pass
+    check("启动浏览器前关掉 selenium 统计",
+          _os.environ.get("SE_AVOID_STATS") == "1", _os.environ.get("SE_AVOID_STATS"))
+finally:
+    browser._selenium = _orig

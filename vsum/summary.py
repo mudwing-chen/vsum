@@ -49,6 +49,37 @@ DANGLING_WORD = ("随着", "根据", "对于", "关于", "为了", "通过", "�
                  "在于", "由于")
 # 句末标点：有了它就不是悬空
 SENT_END = "。！？!?…\"'”’)）]】"
+CJK = re.compile(r"[\u3400-\u9fff]")
+# 一句话里总会出现的成分；一个都没有的多半是板书/公式/标题卡
+SENTENCE_MARKS = "的是了在我你他她它这那说会要能可就都还问把被让给从对向"
+
+
+def formula_like(text):
+    """像公式 / 板书 / 标题卡，而不像一句话。
+
+    真实一集物理课给出过这样的「要点」：「2M下降 HM上升H」「V方等于3分之2GH」。
+    它们是原文子串、带数字，按现有打分（有数字 +3）稳进概览，读起来却不是句子。
+    判据只看两件事：汉字占比，以及有没有句子成分——不做语义判断。
+    """
+    t = (text or "").strip()
+    if not t:
+        return True
+    cjk = len(CJK.findall(t))
+    if not cjk or cjk / float(len(t)) < 0.6:
+        return True
+    return not any(ch in t for ch in SENTENCE_MARKS)
+
+
+def punctuation(segments):
+    """转写里带句末标点的段占多少（0~1）。
+
+    没有标点的稿子，抽取式摘要只能切出碎片——这个数决定摘要值不值得当第一读物。
+    """
+    if not segments:
+        return 0.0
+    hit = sum(1 for s in segments
+              if (s.get("text") or "").strip().endswith(tuple(SENT_END)))
+    return round(hit / float(len(segments)), 3)
 
 
 def is_dangling(text):
@@ -130,7 +161,9 @@ def candidates(segments, rules):
             if not key or key in seen:
                 continue
             seen.add(key)
-            out.append({"text": text, "start": seg["start"], "score": score(text, rules)})
+            out.append({"text": text, "start": seg["start"], "score": score(text, rules),
+                        # 公式/板书照样进候选（关键数字要用），但不该当「一句话」摆在概览里
+                        "formula": formula_like(text)})
     out.sort(key=lambda c: (-c["score"], c["start"]))
     return out
 
@@ -214,7 +247,8 @@ def extract(segments, meta, rules):
     lines.append("> 每条要点都回查过原文；摘要是草稿，结论以 transcript.md 为准。")
     lines.append("")
     lines.append("## 概览")
-    lines.extend(_bullets(_pick(cands, used, 3)) or ["- （没有可摘的句子）"])
+    readable = [c for c in cands if not c.get("formula")]
+    lines.extend(_bullets(_pick(readable, used, 3)) or ["- （没有可摘的句子）"])
     lines.append("")
 
     buckets = {}
@@ -225,7 +259,7 @@ def extract(segments, meta, rules):
     chapter = []
     if len(buckets) >= 2:
         for b in sorted(buckets):
-            top = _pick(buckets[b], used, 2)
+            top = _pick([c for c in buckets[b] if not c.get("formula")], used, 2)
             if not top:
                 continue
             chapter.append("### %s–%s" % (_mmss(b * 300), _mmss((b + 1) * 300)))

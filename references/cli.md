@@ -8,7 +8,7 @@
 | 命令 | 干什么 |
 |---|---|
 | `vsum <文件\|链接> -o DIR` | 转写 + 导出 + 摘要（默认命令；写全就是 `vsum transcribe`） |
-| `vsum export --segments DIR -o DIR` | 从 `segments.json` 重新导出四件套（`--segments` 可直接给目录） |
+| `vsum export --segments DIR -o DIR` | 重新导出四件套；给目录时默认用 `segments.fixed.json`（`--raw` 要原稿） |
 | `vsum fetch URL -o DIR` | 只抓取：抖音 / B站 / YouTube → 本地视频 |
 | `vsum login douyin` | 扫码登录（会开可见窗口），登录态存进独立 profile |
 | `vsum batch LIST -o DIR` | 一串链接或清单文件，默认串行，失败不中断 |
@@ -77,6 +77,7 @@
 | `VSUM_BROWSER_PROFILE` | 抓链接用的浏览器 profile | `~/.cache/vsum/chrome` |
 | `VSUM_BROWSER_ARGS` | 追加浏览器参数，逗号分隔（受限环境用 `--no-sandbox,--disable-gpu`） | 空 |
 | `SE_CACHE_PATH` | selenium 驱动缓存 | `~/.cache/selenium` |
+| `SE_AVOID_STATS` | selenium-manager 的统计上报；vsum 启动浏览器前默认设为 `1`（和「默认不上传」一致） | `1`（vsum 设） |
 | `VSUM_LLM_KEY` / `OPENAI_API_KEY` | `--llm-key` 的替代（优先于命令行参数） | 无 |
 | `VSUM_IO_ENCODING` | 输出被重定向/接管道时的编码；父进程按 locale 解码时改成 `gbk` 等 | `utf-8` |
 
@@ -91,7 +92,7 @@
 | `segments.json` | 段级数据：`start` `end` `text` `avg_logprob` `no_speech_prob` `compression_ratio` `temperature` |
 | `manifest.json` | 输入 sha256、解码参数、模型、设备、产物清单、告警（`warnings` 是句子列表，逐条明细在 `export`） |
 | `export.source.json` | 导出所用 segments 的路径 + sha256 + cue 数 |
-| `result.json` | 机器可读结论：`ok` `counts` `reused` `summary{mode,bullets,dropped,fragments}` `sha256` `warnings`；`fragments` 是悬空半句（没说完的要点）条数 |
+| `result.json` | 机器可读结论：`ok` `counts` `reused` `summary{mode,bullets,dropped,fragments,punctuation,formula_bullets}` `sha256` `warnings`；`fragments` 是悬空半句条数，`punctuation` 是带句末标点的段占比（低 → 摘要只能切碎片），`formula_bullets` 是公式/板书型要点条数 |
 | `play.json` | 链接抓取才有：`source_url`、平台、id |
 | `ocr.md` / `ocr.json` | `vsum ocr` 的候选修正（形状/读音/逐字/同上下文/型号 五条通道）与逐帧对照；候选 0 条时给兜底三步 |
 | `avg_logprob` 低的一批 | `result.counts.low_conf` 与 md 里的 `⚠` 同一批段（约 10%，同分整组进或整组不进） |

@@ -108,10 +108,14 @@ def _export_cmd(argv):
     ap.add_argument("-o", "--out", required=True, help="产物目录，不存在会建")
     ap.add_argument("--clean", action="store_true",
                     help="顺带生成清洗版 transcript.clean.md（transcript.md 本身不变）")
+    ap.add_argument("--raw", action="store_true",
+                    help="给目录时用原始 segments.json（默认优先用 fix 产出的 segments.fixed.json）")
     args = ap.parse_args(argv)
-    seg_path = args.segments
-    if os.path.isdir(seg_path):
-        seg_path = os.path.join(seg_path, "segments.json")
+    # 和 find / clip 同一套口径：目录里改过词就导出改过的，要原稿加 --raw。
+    # 以前这里写死 segments.json，于是「find 能搜到、导出的字幕里没有」。
+    from . import lookup as lookup_mod
+    seg_path, _base = lookup_mod.segments_path(args.segments, raw=args.raw)
+    print("导出源：%s" % seg_path)
     if not os.path.exists(seg_path):
         raise pipeline.InputError("segments 文件不存在：%s" % seg_path)
     with open(seg_path, encoding="utf-8") as fh:

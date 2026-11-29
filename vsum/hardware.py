@@ -70,17 +70,32 @@ def choose(gpus):
 
 
 def probe():
-    """有 nvidia-smi 才探测；失败返回 []，不抛。"""
+    """探测 nvidia-smi。返回 (gpus, 错误说明)。
+
+    失败要分两种，混成一句会把人送到错误方向：
+    - 找不到 nvidia-smi：确实没有驱动/没有卡
+    - 找到了但报错：**卡在、只是用不了**（权限、驱动正在更新、WDDM 抢占用）。
+      实测这台机器就是 `NVIDIA-SMI has failed because you do not have sufficient
+      permissions`，而 vsum 只报「没有 NVIDIA GPU」，用户会去查显卡插没插，
+      真正该做的是修驱动/权限。
+    """
     exe = which("nvidia-smi")
     if not exe:
-        return []
+        return [], None
     try:
         out = subprocess.run([exe, "--query-gpu=name,memory.total,compute_cap",
                               "--format=csv,noheader"], capture_output=True,
                              text=True, timeout=10)
-        return parse_smi(out.stdout)
-    except Exception:
-        return []
+    except Exception as exc:
+        return [], "nvidia-smi 起不来：%s" % exc
+    gpus = parse_smi(out.stdout)
+    if gpus:
+        return gpus, None
+    raw = (out.stderr or out.stdout or "").strip()
+    first = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+    if not first:
+        first = "nvidia-smi 没有输出（返回码 %s）" % out.returncode
+    return [], first[:200]
 
 
 def _cuda_device_count():
@@ -121,12 +136,18 @@ def resolve(gpus=None, cuda_count=None):
     """
     env_device = os.environ.get("WHISPER_DEVICE", "").strip()
     env_compute = os.environ.get("WHISPER_COMPUTE", "").strip()
+    smi_error = None
     if gpus is None:
-        gpus = probe()
+        gpus, smi_error = probe()
     if cuda_count is None:
         # nvidia-smi 已经报了卡就不用再问 ctranslate2：结论一样，代价是几十秒。
         cuda_count = len(gpus) if gpus else _cuda_device_count()
     auto = choose(gpus) if cuda_count else choose([])
+    if not gpus and smi_error and not cuda_count:
+        # 卡在但用不了：说清是 nvidia-smi 报错，而不是「没有 GPU」。
+        # 这条会出现在 doctor 的 device 行，也是「为什么这次这么慢」的答案。
+        auto["reason"] = ("GPU 探测失败（%s）：卡在但用不了，先修驱动/权限；"
+                          "现在按 CPU 跑，比 GPU 慢约一个数量级" % smi_error)
     cfg = dict(auto)
     cfg["source"] = "auto"
     if not (env_device or env_compute):

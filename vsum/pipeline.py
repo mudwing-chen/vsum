@@ -214,15 +214,17 @@ def run(src, out_dir, model="small", language="zh", pack=None,
     title = None
     fetch_warnings = []
     from . import fetch as fetch_mod
-    # 分享文本里粘出来的链接常常没有 https://：只认 "http" 开头会把它们当成文件路径，
-    # 报「找不到输入文件」。认得出的域名一律按链接走，同名文件仍然优先当文件。
+    # 「链接」有三种现实形态：带 scheme 的 URL、裸 host（分享文本里就是这样）、
+    # 以及整段分享文本（标题 + 话题 + 短链 + 引导语）。只认 http:// 开头会把后两种
+    # 当成文件路径，报「找不到输入文件」——用户粘的东西明明是对的。
+    link = fetch_mod.extract_url(src) or src
     is_link = (src.startswith(("http://", "https://"))
-               or (fetch_mod.detect(src) is not None and not os.path.exists(src)))
+               or (fetch_mod.detect(link) is not None and not os.path.exists(src)))
     if is_link:
         # 目录留给 fetch 自己建：它要先认链接类型，不认识的链接不该留下空目录
-        info = fetch_mod.run(src, out_dir, browser=browser,
+        info = fetch_mod.run(link, out_dir, browser=browser,
                              headless=headless, profile=profile, force=force)
-        source_url = fetch_mod.as_url(src)
+        source_url = fetch_mod.as_url(link)
         title = info.get("title")
         fetch_warnings = list(info.get("warnings") or [])
         src = info.get("video") or os.path.join(out_dir, "video.mp4")
@@ -335,6 +337,12 @@ def run(src, out_dir, model="small", language="zh", pack=None,
     summary_info = {"mode": used_mode, "bullets": bullets, "dropped": dropped,
                     # 悬空半句（没说完的要点）条数：判据读这个，别自己数长度
                     "fragments": len(frags),
+                    # 转写带句末标点的比例：太低时抽取式摘要只能切出碎片，别当第一读物
+                    "punctuation": summary_mod.punctuation(segments),
+                    "formula_bullets": sum(1 for line in md_text.splitlines()
+                                           if summary_mod.BULLET.match(line)
+                                           and summary_mod.formula_like(
+                                               summary_mod.BULLET.match(line).group(1))),
                     "overview_verified": used_mode != "llm"}
     # manifest 先写、result.json 最后写：result.json 里的 ok 是「这一轮跑完了」的唯一
     # 凭据（batch 靠它跳过），它必须最后一个落地，中途失败时目录里不能有半新半旧的组合。

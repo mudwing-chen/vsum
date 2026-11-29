@@ -226,6 +226,10 @@ def open_browser(prefer=None, headless=None, profile=None):
     headless: 只对 Chrome 系有效；Safari 忽略（它没有无头）。
     profile: 独立 profile 目录，默认 ~/.cache/vsum/chrome。
     """
+    # selenium-manager 默认会往 plausible.io 报一次统计。vsum 的卖点是「默认不上传」，
+    # 让一个底层依赖替我们往外发数据说不过去；而且它失败时会把
+    # `Error sending stats to Plausible: ...` 混进 vsum 的输出，用户以为是错误。
+    os.environ.setdefault("SE_AVOID_STATS", "1")
     kind = (prefer or "auto").lower()
     if kind not in ("auto", "safari", "chrome", "edge"):
         raise BrowserError("不认识的浏览器：%s（可选 auto/safari/chrome/edge）" % prefer)

@@ -55,6 +55,32 @@ check("出处 sha256 对得上",
       meta["sha256"] == export.sha256_file(os.path.join(case, "segments.fixed.json")), meta)
 check("出处记的是 cue 数", meta["count"] == 2, meta)
 
+# export 给目录时默认导出改过词的那份（和 find / clip 同一口径）；--raw 才是原稿
+from_dir = os.path.join(work, "out-dir")
+proc = run("export", "--segments", case, "-o", from_dir)
+srt_dir = open(os.path.join(from_dir, "transcript.srt"), encoding="utf-8").read()
+check("export 给目录默认用 fixed", "Claude Code" in srt_dir, srt_dir[:80])
+check("export 打印导出源", "segments.fixed.json" in proc.stdout, proc.stdout[:200])
+raw_dir = os.path.join(work, "out-raw")
+run("export", "--segments", case, "-o", raw_dir, "--raw")
+srt_raw = open(os.path.join(raw_dir, "transcript.srt"), encoding="utf-8").read()
+check("export --raw 用原稿", "cloud code" in srt_raw, srt_raw[:80])
+
+# 两批规则要能一起给；只带一批重跑会告警「丢掉上一轮的修正」
+import io as _io  # noqa: E402
+from contextlib import redirect_stderr as _rerr  # noqa: E402
+
+ocr_json = os.path.join(work, "ocr.json")
+with open(ocr_json, "w", encoding="utf-8") as fh:
+    json.dump({"candidates": [{"surface": "工具", "canonical": "家伙", "hits": 3,
+                               "ratio": 0.9, "why": "char", "applicable": True}]}, fh,
+              ensure_ascii=False)
+two = run("fix", case, "--from-ocr", ocr_json, "--terms", termrules.DEFAULT_TERMS, "--apply")
+check("两批规则一起给不报丢修正", "会丢掉" not in two.stderr, two.stderr[:200])
+only_terms = run("fix", case, "--terms", termrules.DEFAULT_TERMS, "--apply")
+check("只带一批会告警丢修正", "会丢掉" in only_terms.stderr, only_terms.stderr[:300])
+check("告警里点名丢的是哪一处", "工具" in only_terms.stderr, only_terms.stderr[:300])
+
 # eval --hyp：同一个 manifest，分别评 raw 与 fixed
 man = {
     "schema": 1, "vsum_version": "0.1.0", "mode": "verbatim",

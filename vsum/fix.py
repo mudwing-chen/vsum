@@ -207,6 +207,23 @@ def main(argv=None):
                   "要改请看上面的 medium 提示" % (
                       len(confirmed),
                       "、".join("%s→%s" % (r["surface"], r["canonical"]) for r in confirmed[:5])))
+    # 上一轮的清单先读出来：这一轮若改得更少，说明有人只带了一批规则重跑，
+    # 旧的修正会被无声覆盖。这不是错误（可能是故意的），但必须说一声。
+    corr_path = args.json or os.path.join(
+        args.path if os.path.isdir(args.path) else os.path.dirname(args.path),
+        "corrections.json")
+    prev_pairs = set()
+    if os.path.exists(corr_path):
+        try:
+            with open(corr_path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            for f in doc.get("files") or []:
+                for c in f.get("corrections") or []:
+                    if c.get("applied"):
+                        prev_pairs.add((c.get("surface"), c.get("replacement")))
+        except (OSError, ValueError, TypeError):
+            prev_pairs = set()
+
     files = []
     for path in iter_transcripts(args.path):
         res = process(path, rules, args.apply, args.apply_medium, ocr_surfaces)
@@ -237,7 +254,17 @@ def main(argv=None):
     if not args.apply:
         print("dry-run：未写任何文件。确认无误后加 --apply。")
         return 0
-    out = args.json or os.path.join(args.path if os.path.isdir(args.path) else os.path.dirname(args.path), "corrections.json")
+    out = corr_path
+    cur_pairs = {(c["surface"], c["replacement"]) for c in flat if c["applied"]}
+    dropped = sorted(p for p in prev_pairs - cur_pairs)
+    if args.apply and dropped:
+        # 只比条数不够：加一条、丢一条，条数一样。要按「哪些改动这次没做」比。
+        print("! 这一轮会丢掉上一轮已经做过的 %d 处修正：%s"
+              "\n  多半是规则没带全。--from-ocr 和 --terms 可以同时给，"
+              "否则先跑的那批等于没跑。" % (
+                  len(dropped),
+                  "、".join("%s→%s" % (a, b) for a, b in dropped[:5])),
+              file=sys.stderr)
     if not total:
         # corrections.json 是「输入」不是「产物」：手写清单（顶层 corrections 格式，
         # pipeline.load_corrections 明确支持）和上一轮 fix 写的清单长得一模一样，

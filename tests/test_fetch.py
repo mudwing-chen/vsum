@@ -65,6 +65,22 @@ check("短链取不到 id", fetch.aweme_id_of("https://v.douyin.com/abc/") is No
 # 分享文本里粘出来的链接没有 scheme：不补的话 urllib 报 unknown url type，
 # resolve 静默失败，最后被报成「没认出视频 id」（真实反馈里的第一个症状）
 check("裸 host 补上 https", fetch.as_url("v.douyin.com/UIknNpXybIU/") == "https://v.douyin.com/UIknNpXybIU/")
+
+# 整段分享文本（抖音分享按钮给的就是这一坨）：标题 + 话题 + 短链 + 引导语
+SHARE = ("5.89 T@Y.Mj :4pm PkP:/ 09/28 物理刑侦探案 第15讲 # 物理刑侦探案 "
+         "# 物理必修二 # 高中物理 # 物理  https://v.douyin.com/XCxpgOsAkPI/ "
+         "复制此链接，打开Dou音搜索，直接观看视频！")
+check("从分享文本抠出链接",
+      fetch.extract_url(SHARE) == "https://v.douyin.com/XCxpgOsAkPI/", fetch.extract_url(SHARE))
+check("抠出来的链接能认平台", fetch.detect(fetch.extract_url(SHARE)) == "douyin")
+check("链接后面紧跟中文也能切断",
+      fetch.extract_url("看这个 https://b23.tv/abc123复制打开") == "https://b23.tv/abc123",
+      fetch.extract_url("看这个 https://b23.tv/abc123复制打开"))
+check("链接末尾的句号被剪掉",
+      fetch.extract_url("视频在这里 https://youtu.be/abc。") == "https://youtu.be/abc",
+      fetch.extract_url("视频在这里 https://youtu.be/abc。"))
+check("没有链接就 None", fetch.extract_url("物理刑侦探案 第15讲") is None)
+check("空串 None", fetch.extract_url("   ") is None)
 check("已有 scheme 不动", fetch.as_url("https://v.douyin.com/abc/") == "https://v.douyin.com/abc/")
 check("空串还是空串", fetch.as_url("  ") == "")
 # 地址栏没 id 时再读首屏 HTML
@@ -103,7 +119,10 @@ with open(_runner, "w", encoding="utf-8") as fh:
     fh.write("import sys\n"
              "sys.path.insert(0, %r)\n"
              "from vsum import fetch\n"
+             # douyin() 走的是 resolve_page（不是 resolve_redirect），两处都得离线化；
+             # 只补一个的话测试会真的去连 douyin.com，成了「碰巧没网所以过」。
              "fetch.resolve_redirect = lambda url, timeout=15: url\n"
+             "fetch.resolve_page = lambda url, timeout=15: (url, '', None)\n"
              "from vsum import cli\n"
              "sys.exit(cli.main(sys.argv[1:]))\n" % ROOT)
 
@@ -118,6 +137,11 @@ try:
     check("dry-run 退出 0", r.returncode == 0, (r.returncode, r.stderr))
     check("dry-run 打印计划", "计划" in r.stdout, r.stdout)
     check("dry-run 不建目录", not os.path.isdir(out), out)
+    # 整段分享文本：先抠链接再认平台，不能报「不认识的链接」
+    r_share = run_offline("fetch", SHARE, "-o", out, "--dry-run")
+    check("整段分享文本 dry-run 退出 0", r_share.returncode == 0, (r_share.returncode, r_share.stderr))
+    check("整段分享文本识别成抖音", "v.douyin.com/XCxpgOsAkPI" in r_share.stdout, r_share.stdout)
+    check("dry-run 里没有 id 就说清楚", "没认出 id" in r_share.stdout, r_share.stdout)
 
     r2 = run("fetch", "https://example.com/nope", "-o", out)
     check("不认识的链接退出 4", r2.returncode == 4, (r2.returncode, r2.stderr))

@@ -3,7 +3,7 @@ name: vsum
 description: 视频/音频 → 可逐秒引用的逐字稿 + 带出处的摘要，专名用画面 OCR 核对。给出本地文件或抖音/B站/YouTube 链接、要转写或提炼要点时使用。Video/audio to a timestamped transcript with per-bullet provenance.
 whenToUse: 用户给出视频或音频（本地文件、抖音短链/视频页、B站、YouTube 链接），要求转写、出字幕、总结、提炼要点、问「这句话在第几秒」、把那一段剪出来听，或核对专有名词/产品名/版本号时。
 metadata:
-  version: "0.6.3"
+  version: "0.6.4"
   license: MIT
   homepage: https://github.com/mudwing-chen/vsum
   install: pip install -e . 或 uv tool install "vsum-cli @ git+https://github.com/mudwing-chen/vsum"
@@ -82,7 +82,13 @@ vsum "<链接>" -o out/<名>/      # 抖音/B站/YouTube，需要 [browser,yt]
 
 ```bash
 vsum fetch "v.douyin.com/UIknNpXybIU/" -o out/x     # 不带 https:// 也认（分享文本里就是这样）
+vsum "<整段分享文本>" -o out/x                        # 整段粘也行：vsum 会先抠出链接
 ```
+
+抖音分享按钮给的是「一串统计数字 + 标题 + 话题标签 + 短链 + 一句引导语」，用户会整段粘过来。
+`vsum fetch` 和 `vsum` 都会先把里面的 http(s) 链接抠出来再认平台，不需要你手工截。
+`--dry-run` 会把这行打印成 `计划：… （浏览器 auto，id 7710625362497096960）`；没有 id 时打印
+`没认出 id（原因）`——这是判断短链还通不通的最快办法。
 
 短链的路径是三跳：`v.douyin.com/xxx` →（302）`iesdouyin.com/share/video/<id>` →
 `www.douyin.com/video/<id>`。**id 只在第二跳之后才出现**，所以「没认出视频 id」几乎总是第一跳没成功，
@@ -126,12 +132,16 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 
 先看 `result.json`（判据都在这），再决定读不读 `summary.md`。
 
-**`summary.md` 只有在三条都满足时才当第一读物**：概览要点 ≥3 条、`summary.fragments == 0`、
-`summary.dropped ≤ 1`（这三个数都在 `result.json` 里，别自己数）。任一条不满足就跳过它，
-直接读 `transcript.md` 自己写（见 §6），并把跳过原因告诉用户。
+**`summary.md` 只有在四条都满足时才当第一读物**：概览要点 ≥3 条、`summary.fragments == 0`、
+`summary.dropped ≤ 1`、`summary.punctuation ≥ 0.3`（这四个数都在 `result.json` 里，别自己数）。
+任一条不满足就跳过它，直接读 `transcript.md` 自己写（见 §6），并把跳过原因告诉用户。
 
 `summary.fragments` 数的是**悬空半句**：以逗号 / 顿号 / `的` / `随着` / `在于` 这类词收尾的要点。
 它字数够、也带时间戳，但不是一句话——只数长度会放行「随着OBS5.5的发布,」这种开头就断的句子。
+
+`summary.punctuation` 是**带句末标点的段占比**。实测一集物理课整篇 0.0：转写没有标点，
+抽取式摘要只能切出「2M下降 HM上升H」这种板书碎片（这类内容现在只进「关键数字」，
+不进概览，但整份摘要仍然偏碎）。数低不代表转写坏了，只代表**摘要别当第一读物**。
 
 - `transcript.md`：结论以它为准。每段一行，`[mm:ss]` 是引用锚点（满一小时 `[H:MM:SS]`）；
   `⚠` 是低置信段（全片 `avg_logprob` 最低的一批，约 10%，同分整组进或整组不进），引用前先核对。
@@ -150,8 +160,13 @@ vsum ocr out/                        # 抽低置信帧 + OCR，出 ocr.md / ocr.
 vsum ocr out/ --every 30             # 扫标题卡/信息卡
 vsum fix out/ --from-ocr out/ocr.json --apply                   # 只写 high
 vsum fix out/ --from-ocr out/ocr.json --apply --apply-medium    # 连 medium 一起写
-vsum export --segments out/segments.fixed.json -o out2/
+vsum fix out/ --from-ocr out/ocr.json --terms 词表.json --apply --apply-medium  # 两批规则一起给
+vsum export --segments out/ -o out2/                            # 导出改过词的字幕（--raw 要原稿）
 ```
+
+**规则要一次给全。** `fix` 每次都从原稿重算，只带一批规则重跑会把上一批的改动覆盖掉——
+它会告警「这一轮会丢掉上一轮已经做过的 N 处修正」，但那意味着文件已经被覆盖了。
+手写词表补的那几条和 OCR 候选要写在同一条命令里。
 
 `ocr.md` 两节：**候选修正**（画面上拼写 vs 转写，带相似度与时间）和**逐帧对照**。
 候选有五条通道：形状、读音（Soundex）、逐字差异（中文同音字）、**同上下文换词**
@@ -170,6 +185,10 @@ vsum export --segments out/segments.fixed.json -o out2/
 
 OCR 给的是候选，判断在人。真实一轮的实测：7 帧、画面真值抓得很准、候选 0 条，
 最后靠手写词表补了 14 处——这正是为什么 0 条必须当成「还没查」而不是「查完了」。
+
+另一条真实边界：**烧在画面上的字幕常常是改写，不是逐字稿**（这集实测：画面「压杠全开，在环顶
+也掉不下来？」/ 台词「可物理说 按设计速度 压杠全开 人也掉不下来」，相似度不到 0.6，配不上）。
+配不上时不会产生候选，但「逐帧对照」里照样有那一屏——所以读对照表这一步不能省。
 
 改完词还有两个只读命令可用：`vsum audit out/`（词表命中体检）和 `vsum mine out/`（挖词表外
 的同音变体，只报不改）。细节与词表结构见 [references/terms.md](references/terms.md)。
@@ -218,6 +237,9 @@ vsum fetch "<链接>" -o out/x         # 只下载，不转写
 | `UnicodeDecodeError: 'gbk' codec ...` | 解析 vsum 输出时没按 UTF-8 解码（管道输出是 UTF-8）；读子进程输出要显式 `encoding="utf-8"`，或设 `VSUM_IO_ENCODING=gbk` |
 | `没有识别到任何语音` | 退出 4：静音/纯音乐，或 VAD 太严；`--vad-threshold` 或 `--no-vad` 再试 |
 | `find` 没命中但摘要里明明有 | 改过词之后搜的是 `segments.fixed.json`；要查原稿加 `--raw`（顺序：先 §5 改词，再 §3.5 自检） |
+| `GPU 探测失败（…）：卡在但用不了` | `nvidia-smi` 报错（权限/驱动），不是没有卡；修驱动，或接受 CPU（约慢一个数量级） |
+| `模型加载失败 … Could not determine home directory` | 这个进程没有 `HOME`/`USERPROFILE`（cron、服务账号常见）：设 `HF_HOME`，或 `--model <本地模型目录>` |
+| 第二次 `fix` 之后上一轮的改动没了 | 规则没带全；`--from-ocr` 与 `--terms` 写在同一条命令里 |
 
 ## 9. 这个 skill 还灵不灵：三条命令自检
 
@@ -242,7 +264,7 @@ vsum /tmp/clip.mp4 -o out/smoke --model small
 |---|---|
 | 退出码 | 0 |
 | `out/smoke/result.json` | `ok: true`，`counts.segments > 0`，`summary.fragments` 是数字 |
-| `out/smoke/transcript.md` | 每行以 `[mm:ss]` 开头，中文可读、有标点 |
+| `out/smoke/transcript.md` | 每行以 `[mm:ss]` 开头、中文可读；**标点不一定有**（看素材，见 §4 的 `punctuation`） |
 | `vsum ocr out/smoke --times 24` | 出 `ocr.md`；候选 0 条也算通过（会打印兜底三步） |
 
 抓取那条链单独验（需要网络和浏览器）：`vsum fetch "v.douyin.com/<任意有效短链>" -o out/p --dry-run`

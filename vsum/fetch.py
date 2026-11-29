@@ -122,6 +122,30 @@ def as_url(url):
     return "https://" + raw.lstrip("/")
 
 
+# 分享文本里链接后面紧跟着中文（「…/ 复制此链接，打开Dou音搜索」），
+# 所以不能只按空白切：中文字符和全角标点都算边界。
+_URL_IN_TEXT = re.compile(
+    r"https?://[^\s\u3000-\u303f\u4e00-\u9fff（）【】《》「」“”‘’]+")
+
+
+def extract_url(text):
+    """从粘贴的整段分享文本里抠出第一个链接；抠不到返回 None。
+
+    抖音/快手的分享按钮给的是「一串数字统计 + 标题 + 话题 + 短链 + 一句引导语」，
+    用户会整段粘过来，agent 也常整段转给命令行。整段当链接的后果是
+    「不认识的链接」——用户手里明明是条完全正确的分享文本，报错却说他不认识，
+    于是下一轮要么重试、要么自己造流程。这里先把链接取出来再判断。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    m = _URL_IN_TEXT.search(raw)
+    if not m:
+        return None
+    # 链接末尾偶尔粘上句号/逗号/右括号，剪掉
+    return m.group(0).rstrip(".,;:!?)]}>")
+
+
 def _resolve_hits(host):
     """DNS 解析。单独包一层是为了测试能 monkeypatch（不真解析、不联网）。"""
     return socket.getaddrinfo(host, None)
@@ -592,12 +616,12 @@ def ytdlp(url, out_dir, dry_run=False):
 
 def run(url, out_dir, browser=None, dry_run=False, headless=None, profile=None, force=False):
     """抓取入口。force=False 时同一个链接重跑会复用 out_dir 里已有的视频。"""
-    # 分享文本里粘出来的链接通常没有 scheme：先补全，后面所有调用都按完整 URL 走
-    url = as_url(url)
+    # 整段分享文本先抠出链接，再补 scheme：两个都是「用户/agent 会怎么粘」的现实
+    url = as_url(extract_url(url) or url)
     kind = detect(url)
     if kind is None:
-        # 先认链接再建目录：不认识的链接不该在磁盘上留一个空目录
-        raise FetchError("不认识的链接：%s（支持抖音 / B站 / YouTube）" % url)
+        raise FetchError("不认识的链接：%s（支持抖音 / B站 / YouTube；"
+                         "整段分享文本里没抠出 http(s) 链接时，请单独粘那条链接）" % url)
     if not dry_run:
         os.makedirs(out_dir, exist_ok=True)
 
@@ -610,7 +634,14 @@ def run(url, out_dir, browser=None, dry_run=False, headless=None, profile=None, 
         result = douyin(url, out_dir, browser=browser, dry_run=dry_run,
                         headless=headless, profile=profile, force=force)
         if dry_run:
-            print("计划：%s → %s（浏览器 %s）" % (url, out_dir, result["browser"]))
+            # 把解析结果一起打出来：§9 的自检就靠这一行判断「短链还能不能解析」。
+            # 只打「计划：url → dir」时，链接断了也照样是这一行，自检形同虚设。
+            aid = result.get("awemeId")
+            if aid:
+                tail = "id %s" % aid
+            else:
+                tail = "没认出 id（%s）" % (result.get("resolveError") or "短链没跳转")
+            print("计划：%s → %s（浏览器 %s，%s）" % (url, out_dir, result["browser"], tail))
             print("注意：默认弹可见窗口；headless 可能被风控，失败就去掉 --headless")
             return result
         video = os.path.join(out_dir, "video.mp4")

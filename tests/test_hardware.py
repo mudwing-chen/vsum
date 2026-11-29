@@ -55,6 +55,19 @@ os.environ.pop("WHISPER_DEVICE", None)
 os.environ.pop("WHISPER_COMPUTE", None)
 c = hardware.resolve(gpus=[], cuda_count=0)
 eq((c["device"], c["source"]), ("cpu", "auto"), "resolve cpu")
+
+# nvidia-smi 找得到但报错：卡在、只是用不了。报成「没有 NVIDIA GPU」会把人送去查显卡，
+# 实际该修的是驱动/权限（这台机器真的撞过：insufficient permissions）
+eq(isinstance(hardware.probe(), tuple), True, "probe 返回 (gpus, 错误)")
+_probe = hardware.probe
+try:
+    hardware.probe = lambda: ([], "NVIDIA-SMI has failed because you do not have sufficient permissions")
+    c = hardware.resolve(cuda_count=0)
+    eq("GPU 探测失败" in c["reason"], True, "smi 报错要点名探测失败: %s" % c["reason"])
+    eq("permissions" in c["reason"], True, "smi 报错要带原文: %s" % c["reason"])
+    eq((c["device"], c["compute_type"]), ("cpu", "int8"), "smi 报错时仍按 CPU")
+finally:
+    hardware.probe = _probe
 os.environ["WHISPER_COMPUTE"] = "int8_float32"
 c = hardware.resolve(gpus=[], cuda_count=0)
 eq((c["compute_type"], c["source"]), ("int8_float32", "env"), "env override")

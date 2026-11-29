@@ -441,6 +441,13 @@ def cache_hint(exc):
     是 [WinError 5]，也可能是下载器内部的 TypeError，总之都看不出跟缓存有关。
     """
     text = str(exc).lower()
+    # 进程没有 HOME/USERPROFILE 时（cron、systemd、服务账号、某些 nohup 包装），
+    # huggingface_hub 只会甩一句 Could not determine home directory —— 看不出跟缓存有关，
+    # 也看不出该怎么绕。这条和权限无关，必须先于 cache_state 判断。
+    if "home directory" in text or "expanduser" in text:
+        return ("\n  算不出缓存目录（这个进程没有 HOME / USERPROFILE）："
+                "设 HF_HOME 指到可写目录，或给 --model <本地模型目录>；"
+                "cron / systemd / 服务账号起的进程常见这种情况")
     looks_like_cache = isinstance(exc, PermissionError) or any(
         k in text for k in ("permission", "access is denied", "拒绝访问", "winerror 5",
                             "read-only file system", "metadata_errors"))

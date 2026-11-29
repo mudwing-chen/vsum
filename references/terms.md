@@ -37,9 +37,14 @@ vsum ocr out/                                                   # 先出候选
 vsum fix out/ --from-ocr out/ocr.json --apply                   # 按画面上的写法改（只写 high）
 vsum fix out/ --from-ocr out/ocr.json --apply --apply-medium    # 连 medium 一起写
 vsum fix out/ --terms 词表.json --apply --apply-medium           # 候选为 0 时手写词表
+vsum fix out/ --from-ocr out/ocr.json --terms 词表.json --apply --apply-medium   # 两批一起
 vsum fix out/                          # 预演，只报数量
 vsum fix out/ --apply -v               # 逐条打印
 ```
+
+**规则一次给全。** `fix` 每次都从原稿重算：先跑 `--from-ocr`、再单独跑 `--terms`，第二批会把第一批
+覆盖掉（真实踩过：`树枝→竖直` 被后来的 `新河乐园→星河乐园` 顶掉）。现在它会告警
+「这一轮会丢掉上一轮已经做过的 N 处修正」，但文件已经覆盖了——补救办法就是两批写在一条命令里。
 
 `--from-ocr` 把 `ocr.json` 的候选并进本次修正，不用手抄词表：同一处在 ≥2 帧都成立才算
 high（`--apply` 会写），只出现一次的算 medium（默认只报）。`applicable: false` 的候选
