@@ -336,9 +336,16 @@ vsum mine out/                   # 挖词表外的变体候选（需人工确认
 许可证、安装命令。把 skill 根指过来就能被 agent 发现：
 
 ```bash
-# Windows：目录联接；macOS / Linux：符号链接
-mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"
-ln -s "<repo>" ~/.dsh/skills/vsum
+# 装一份干净的 bundle（只要 SKILL.md + references/）
+mkdir -p ~/.dsh/skills/vsum
+cp "<repo>/SKILL.md" ~/.dsh/skills/vsum/ && cp -r "<repo>/references" ~/.dsh/skills/vsum/
+```
+
+开发时想改完立刻生效，就把整个仓库链进来（代价是 bundle 里会看到 `vsum/`、`tests/` 这些仓库目录）：
+
+```bash
+mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"   # Windows
+ln -s "<repo>" ~/.dsh/skills/vsum                              # macOS / Linux
 ```
 
 agent 先读 `SKILL.md` 拿判据和顺序，需要细节时再翻 `references/`（参数表、平台抓取、

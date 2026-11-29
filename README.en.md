@@ -290,9 +290,17 @@ should reach for it, and `metadata` carrying the version, license, and install c
 skill root at it:
 
 ```bash
-# Windows: directory junction. macOS / Linux: symlink
-mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"
-ln -s "<repo>" ~/.dsh/skills/vsum
+# install a clean bundle (just SKILL.md + references/)
+mkdir -p ~/.dsh/skills/vsum
+cp "<repo>/SKILL.md" ~/.dsh/skills/vsum/ && cp -r "<repo>/references" ~/.dsh/skills/vsum/
+```
+
+For development, link the whole repo instead so edits take effect immediately (the cost is that
+`vsum/` and `tests/` show up under the bundle root):
+
+```bash
+mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"   # Windows
+ln -s "<repo>" ~/.dsh/skills/vsum                              # macOS / Linux
 ```
 
 The agent reads `SKILL.md` for decisions and ordering, then opens `references/` for parameters,

@@ -143,9 +143,13 @@ check("手册确实写了子命令", len(mentioned & real) >= 6, sorted(mentione
 # 安装副本（这台机器上才有）：bundle 里不该混进 README、legacy 快照这类非 skill 文件
 installed = os.path.expanduser(os.path.join("~", ".dsh", "skills", "vsum"))
 if os.path.isdir(installed):
-    entries = sorted(os.listdir(installed))
-    allowed = {"SKILL.md", "references", "scripts", "assets"}
-    check("安装副本只有标准条目", set(entries) <= allowed, entries)
+    # 两种装法都合法：拷一份干净的 bundle，或把整个仓库 junction/软链进来（开发用）。
+    # 后者里面有 vsum/ tests/ docs/，那是仓库不是 bundle，别拿「只有标准条目」要求它。
+    linked = os.path.realpath(installed) == os.path.realpath(ROOT)
+    if not linked:
+        allowed = {"SKILL.md", "references", "scripts", "assets"}
+        check("安装副本只有标准条目", set(os.listdir(installed)) <= allowed,
+              sorted(os.listdir(installed)))
     check("安装后 name 与目录同名", meta.get("name") == "vsum", (meta.get("name"), installed))
     check("安装副本的 SKILL.md 与仓库一致",
           open(os.path.join(installed, "SKILL.md"), encoding="utf-8").read() == text, "内容不同")
