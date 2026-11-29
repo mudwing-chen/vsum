@@ -56,8 +56,12 @@ ocr-venv/
 .DS_Store
 Thumbs.db
 
+# 默认产物目录（-o out/<短名>）：里面有视频、音频、抽帧
+out/
+
 # 测试临时目录（系统 TEMP 不可用时 tempfile 会退化到当前目录）
 tmp*/
+vs-*/
 .tmp/
 
 # Selenium 手动放的本机驱动（各人路径不同，不该进仓库）

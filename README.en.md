@@ -38,6 +38,10 @@ that fail are dropped, and the count goes into `result.json`.
 
 > The summary is a draft. `transcript.md` is the source of truth.
 
+If `-o` points somewhere unwritable (a sandbox that only allows the workspace, a missing drive,
+a read-only directory), vsum does not stop there: it falls back to `./out/<name>`, prints
+`warn: … unwritable, writing to …` on stderr, and still exits 0.
+
 ## It catches its own mistakes
 
 Proper nouns are where speech models fail, and the correct spelling is usually right there on
@@ -184,6 +188,10 @@ $ vsum find out/ 价格
 ```
 
 `find` accepts multiple words (all must match), `--context N`, and `--json` for scripting.
+When a directory holds both `segments.json` and `segments.fixed.json`, `find` reads the **corrected**
+one by default: after `vsum fix --apply` rewrites a term, searching the untouched transcript for the
+corrected spelling is guaranteed to miss. Add `--raw` to search the original, and the first output
+line always says which file was searched.
 `clip` cuts from the original video recorded in `manifest.json`; falls back to `audio.wav`.
 
 ## Fixing proper nouns: read the screen
@@ -199,11 +207,23 @@ vsum ocr out/ --every 30     # scan for title cards / info cards
 vsum fix out/ --from-ocr out/ocr.json --apply
 ```
 
-- **English names**: matched by shape (similarity ≥0.8) or by sound (same Soundex skeleton,
-  which catches `Cloud`→`Claude` and `GPD`→`GPT` that edit distance misses)
-- **Chinese text**: contextual character diffs (`有加奖`→`有嘉奖`), never single characters:
-  replacing a lone `大` would hit unrelated sentences
-- a candidate seen in ≥2 frames is `high` and gets applied; a one-off is `medium` and is only reported
+- **shape**: similarity ≥0.8 (`Cloude`→`Claude`)
+- **sound**: same Soundex skeleton, similarity ≥0.6 (`Cloud`→`Claude`, `GPD`→`GPT`)
+- **character diffs (Chinese)**: contextual, never single characters — replacing a lone `大`
+  would hit unrelated sentences (`有加奖`→`有嘉奖`)
+- **same context**: two or more identical characters around a short differing span
+  (`Web知识大赏`→`Vibe 知识大赏`, `曲线你和`→`曲线拟合`)
+- **model numbers**: identical digit run plus matching sound of the letters
+  (`OBS5.5`→`Opus 5.5`; the title card is a full English sentence, so no other channel reaches it)
+- a candidate seen in ≥2 frames is `high` and gets applied; a one-off is `medium` and is only
+  reported; mismatched digit runs and mismatched token counts are never applied automatically
+
+**Zero candidates does not mean zero mistakes.** All five channels need the on-screen line and the
+transcript to be the same sentence; a title card that appears a few seconds away from the spoken
+line defeats them. When it does come back empty, `vsum ocr` prints the manual fallback: read the
+per-frame table in `ocr.md`, write a term list, run `vsum fix --terms`. That is not decoration —
+one real run produced 7 frames, read the screen text perfectly, found 0 candidates, and the last
+14 fixes came from a hand-written list.
 
 Output: `ocr.md` (side-by-side, human-readable), `ocr.json` (machine-readable), `frames/`.
 
@@ -272,9 +292,14 @@ vsum falls back to extractive and tells you why.
 
 Link fetching: Douyin (China) goes through the browser's own page API; Bilibili / YouTube use
 yt-dlp (`pip install 'vsum-cli[yt] @ git+https://github.com/mudwing-chen/vsum'`; the `vsum` on PyPI
-is a different project, so always qualify the extra with the git URL). Douyin requires a one-time
-`vsum login douyin` QR scan
-in some regions.
+is a different project, so always qualify the extra with the git URL). Most Douyin videos work
+without logging in; `vsum login douyin` (a one-time QR scan) is only needed once rate limiting kicks in.
+
+A Douyin short link takes three hops: `v.douyin.com/xxx` → `iesdouyin.com/share/video/<id>` →
+`www.douyin.com/video/<id>`. The id only exists after the second hop, so "no video id in URL" is
+almost always a failed first hop (proxy, DNS, firewall) rather than a bad link. `vsum fetch` now
+reports those two cases separately and adds the missing `https://` scheme itself, because links
+pasted from the share sheet never carry one.
 
 ## Known limitations
 

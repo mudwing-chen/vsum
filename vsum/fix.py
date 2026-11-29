@@ -129,7 +129,8 @@ def rules_from_ocr(path):
         if len(surface) < 2 or not canonical or surface == canonical.lower():
             continue
         strong = int(c.get("hits") or 0) >= 2 and (
-            float(c.get("ratio") or 0) >= 0.8 or c.get("why") in ("sound", "char"))
+            float(c.get("ratio") or 0) >= 0.8
+            or c.get("why") in ("sound", "char", "context", "version"))
         rules.append({"canonical": canonical, "surface": surface,
                       "confidence": "high" if strong else "medium"})
     return rules

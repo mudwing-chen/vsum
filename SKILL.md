@@ -15,7 +15,7 @@ license: MIT
 ## 0. 开工前：确认是哪个 vsum
 
 ```bash
-vsum --version      # 要 0.6.x；低于 0.6 或没有这个命令 → 用 python3 -m vsum（Windows: py -3 -m vsum）
+vsum --version      # 要 0.6.2+；没有这个命令或低于 0.6 → 用 python3 -m vsum（Windows: py -3 -m vsum）
 vsum doctor         # MISSING 才必须装；warn / extra 是能降级跑的
 ```
 
@@ -31,14 +31,20 @@ PyPI 上的 `vsum` **是另一个同名项目**（Baire 的 video-summary），�
 
 ## 1. 先定产物落哪
 
-vsum 只写 `-o` 给的目录，但**体积不小**：10 分钟视频带 `video.mp4` + `audio.wav` 是 200 MB 级，
-`batch --jobs 2` 能到几个 G。
+vsum 只写 `-o` 给的目录。**先按建议的位置写，写不了它会自己退回工作区**：
 
-- 默认 `-o out/<短名>/`。**别落系统盘或用户主目录**：Windows 上优先非 C 盘（如 `D:\vsum\…`），
-  macOS 上别落 `~/`。用户已有约定时先问一句「放哪个盘」。
+```bash
+vsum <文件> -o "D:/vsum/<短名>"     # 建议：先给非系统盘
+```
+
+- `-o` 不可写（沙箱只允许写工作区、盘符不存在、目录只读）时，vsum 退到 `./out/<同名>`
+  并在 stderr 打 `warn: ... 不可写，产物改落 ...`。**看到这行就把实际目录告诉用户**，
+  别换个盘再试——选盘是建议，不是前提，为它重试三次是白花时间。
+- 体积不小：10 分钟视频带 `video.mp4` + `audio.wav` 是 200 MB 级，`batch --jobs 2` 能到几个 G。
 - 开跑前看 `vsum doctor` 的 `disk` 行：低于 3 GB 就别跑长视频或批量，先问用户换目录或清理。
 - 转写完成后 `video.mp4` / `audio.wav` 可以删，`segments.json` 留着就能复用（重跑只重抽音频）——
   空间紧时主动这么建议。
+
 
 ## 2. 主路径
 
@@ -54,7 +60,27 @@ vsum "<链接>" -o out/<名>/      # 抖音/B站/YouTube，需要 [browser,yt]
 必须是 https 或本机 http（vsum 会拒绝其它目标与跨主机重定向）。key 用环境变量
 `VSUM_LLM_KEY`，不要写进命令行。
 
-### 抖音链接必须请用户本人扫码
+### 抖音链接
+
+```bash
+vsum fetch "v.douyin.com/UIknNpXybIU/" -o out/x     # 不带 https:// 也认（分享文本里就是这样）
+```
+
+短链的路径是三跳：`v.douyin.com/xxx` →（302）`iesdouyin.com/share/video/<id>` →
+`www.douyin.com/video/<id>`。**id 只在第二跳之后才出现**，所以「没认出视频 id」几乎总是第一跳没成功，
+不是链接给错了。两种失败分开报，两张不同的修法：
+
+| 报错 | 含义 | 怎么办 |
+|---|---|---|
+| `短链没跳成功，拿不到视频 id：…（<原因>）` | 网络 / 代理 / 防火墙拦了 302 | 先确认这台机器能打开 `douyin.com`；不行就让用户给完整的 `www.douyin.com/video/<id>`，或把视频下到本地走 `vsum <文件>` |
+| `这个链接里没有视频 id` | 跳成功，但落地页不带 id | 让用户把**分享文本整段**粘过来（里面带短链），或直接给完整链接 |
+
+浏览器起不来是另一类：默认 profile 目录建不了时 vsum 会自动换到 `%TEMP%\vsum-chrome` 并打
+`warn: … 不可写，登录态改存 …`；三个候选都不行才报 `建不了可写的浏览器 profile 目录`，
+这时用 `--profile <可写目录>`（例如产物目录下的 `.browser-profile`）。
+
+**`vsum login douyin` 不是默认第一步**：多数视频不登录也能取 detail。只在真的撞上风控
+（`detail 接口没给 aweme_detail`、下载 403、页面只加载静态资源、反复重试仍空）时才停下来请用户扫码：
 
 ```bash
 vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，默认 300 秒超时
@@ -63,6 +89,7 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 - 这一步 agent 做不了：**停下来请用户扫码**，说清会弹一个窗口、扫完窗口自己关、超时会退出。
 - 扫码失败、超时或一直风控：请用户把手上的视频下到本地，然后走 `vsum <文件>`。
   不要连续重试——风控越试越久。
+
 
 ## 3. 收尾判据
 
@@ -73,14 +100,23 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 4. `counts.low_conf` 与 `transcript.md` 里的 `⚠` 同源、条数一致；不一致说明产物被改过。
 5. 来源自检：从摘要里挑一条要点，`vsum find out/ "<要点文本>"` 必须命中。
    要点是原文子串，命中失败就是产物或摘要有一边不对。
+   **`find` 默认读 `segments.fixed.json`**（§5 改词的产物）：改过词之后，拿原稿自检必然假报警
+   （原稿是「曲线你和」，摘要是「曲线拟合」）。输出第一行会写清搜的是哪个文件；要查原稿加 `--raw`。
+6. 顺序：**先 §5 改词，再回来看 §3**。§3.5 的判据和 §5 的改词是同一份真相的两个视角，
+   反过来做就会自己跟自己打架。
+
 
 ## 4. 读什么、怎么读
 
 先看 `result.json`（判据都在这），再决定读不读 `summary.md`。
 
-**`summary.md` 只有在三条都满足时才当第一读物**：概览要点 ≥3 条、没有 ≤6 字的残句
-（如「A.I行不行」）、`summary.dropped` ≤1。任一条不满足就跳过它，直接读 `transcript.md`
-自己写（见 §6），并把跳过原因告诉用户。
+**`summary.md` 只有在三条都满足时才当第一读物**：概览要点 ≥3 条、`summary.fragments == 0`、
+`summary.dropped ≤ 1`（这三个数都在 `result.json` 里，别自己数）。任一条不满足就跳过它，
+直接读 `transcript.md` 自己写（见 §6），并把跳过原因告诉用户。
+
+`summary.fragments` 数的是**悬空半句**：以逗号 / 顿号 / `的` / `随着` / `在于` 这类词收尾的要点。
+它字数够、也带时间戳，但不是一句话——只数长度会放行「随着OBS5.5的发布,」这种开头就断的句子。
+
 
 - `transcript.md`：结论以它为准。每段一行，`[mm:ss]` 是引用锚点（满一小时 `[H:MM:SS]`）；
   `⚠` 是低置信段（全片 `avg_logprob` 最低的一批，约 10%，同分整组进或整组不进），引用前先核对。
@@ -91,22 +127,36 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 
 ## 5. 专有名词与 OCR
 
-转写对插件名、包名、人名几乎必错，换大模型也不解决。**画面上出现的拼写是权威的**：
+转写对插件名、包名、人名、版本号几乎必错，换大模型也不解决。**画面上出现的拼写是权威的**：
 
 ```bash
 pip install 'vsum[ocr] @ git+https://github.com/mudwing-chen/vsum'   # 一次性
 vsum ocr out/                        # 抽低置信帧 + OCR，出 ocr.md / ocr.json
 vsum ocr out/ --every 30             # 扫标题卡/信息卡
-vsum fix out/                        # 预演，不写文件
-vsum fix out/ --apply                # 只写 high 置信
-vsum fix out/ --apply --apply-medium # 连人工确认过的 medium 一起写
+vsum fix out/ --from-ocr out/ocr.json --apply                   # 只写 high
+vsum fix out/ --from-ocr out/ocr.json --apply --apply-medium    # 连 medium 一起写
 vsum export --segments out/segments.fixed.json -o out2/
 ```
 
 `ocr.md` 两节：**候选修正**（画面上拼写 vs 转写，带相似度与时间）和**逐帧对照**。
+候选有五条通道：形状、读音（Soundex）、逐字差异（中文同音字）、**同上下文换词**
+（前后一样、中间不同：`Web知识大赏`→`Vibe 知识大赏`、`OBS5.5`→`Opus 5.5`）。
+数字对不上、词数对不上、单字差异一律只报不改（`applicable: false`）。
 字幕与语音常差一句，所以对照按「时间窗里最像的那段」配，不是「包含这一秒的那段」。
 `medium` 默认只报不改，置信度是人工标签不是概率。`fix` 零命中时既不写也不删
-`corrections.json`（它可能是用户的输入）。细节见 [references/terms.md](references/terms.md)。
+`corrections.json`（它可能是用户的输入）。
+
+**候选 0 条 ≠ 没有错词。** 五条通道都要求「画面和转写对得上同一句」，标题卡和口播错位时就够不到。
+真撞上 0 条时 `vsum ocr` 会直接打印兜底三步，照做，**不要跳过这一步就交**：
+
+1. 打开 `ocr.md` 的「逐帧对照」，自己比对画面文字和口播
+2. 写一份词表：`{"terms":[{"canonical":"曲线拟合","variants":[{"surface":"曲线你和"}]}]}`
+3. `vsum fix out/ --terms 词表.json --apply --apply-medium`
+
+OCR 给的是候选，判断在人。真实一轮的实测：7 帧、画面真值抓得很准、候选 0 条，
+最后靠手写词表补了 14 处——这正是为什么 0 条必须当成「还没查」而不是「查完了」。
+细节见 [references/terms.md](references/terms.md)。
+
 
 ## 6. 重写摘要
 
@@ -139,6 +189,10 @@ vsum fetch "<链接>" -o out/x         # 只下载，不转写
 
 | 症状 | 处置 |
 |---|---|
+| `warn: … 不可写，产物改落 …` | `-o` 写不了，vsum 已退回工作区；把实际目录告诉用户，别再换盘重试 |
+| `短链没跳成功，拿不到视频 id` | 网络/代理拦了 302；确认能开 `douyin.com`，或让用户给完整链接 / 本地文件 |
+| `这个链接里没有视频 id` | 链接不是视频页；让用户粘整段分享文本 |
+| `建不了可写的浏览器 profile 目录` / `cannot create default profile directory` | 三个默认目录都不可写；加 `--profile <可写目录>`（换目录要重新扫码） |
 | `doctor` 报 ffmpeg `MISSING` | 装 ffmpeg 并放进 PATH；抽音频要用 |
 | 链接连续失败 / 风控 | 请用户重新扫码登录；还不行改用本地文件 |
 | 模型下载失败 | `set HF_ENDPOINT=https://hf-mirror.com`，或 `--model <本地模型目录>` |
@@ -147,6 +201,8 @@ vsum fetch "<链接>" -o out/x         # 只下载，不转写
 | `ffmpeg 抽不出音频` | 退出 2，不是缺依赖：输入文件损坏或不是音视频 |
 | `UnicodeDecodeError: 'gbk' codec ...` | 解析 vsum 输出时没按 UTF-8 解码（管道输出是 UTF-8）；读子进程输出要显式 `encoding="utf-8"`，或设 `VSUM_IO_ENCODING=gbk` |
 | `没有识别到任何语音` | 退出 4：静音/纯音乐，或 VAD 太严；`--vad-threshold` 或 `--no-vad` 再试 |
+| `find` 没命中但摘要里明明有 | 改过词之后搜的是 `segments.fixed.json`；要查原稿加 `--raw`（顺序：先 §5 改词，再 §3.5 自检） |
+
 
 更多：[references/troubleshoot.md](references/troubleshoot.md)（依赖与故障）、
 [references/platform.md](references/platform.md)（浏览器、登录、风控、批量）、

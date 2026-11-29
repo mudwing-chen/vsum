@@ -20,14 +20,28 @@ from .timefmt import mmss
 from .toolpath import which
 
 
-def load_segments(path):
-    """接受目录或 segments.json 路径。返回 (segments, 所在目录)。"""
+FIXED = "segments.fixed.json"
+
+
+def segments_path(path, raw=False):
+    """目录 → 该读哪个 segments 文件。返回 (文件路径, 目录)。
+
+    默认读 `segments.fixed.json`（`vsum fix --apply` 的产物），因为**那才是改过词之后的
+    真相**：按 §5 修过词，摘要里的「曲线拟合」在原稿里是「曲线你和」，再拿原稿自检
+    必然假报警。要查未经修改的原稿，显式传 raw=True（CLI: --raw）。
+    """
     if os.path.isdir(path):
-        seg_path = os.path.join(path, "segments.json")
         base = path
-    else:
-        seg_path = path
-        base = os.path.dirname(os.path.abspath(path))
+        fixed = os.path.join(path, FIXED)
+        if not raw and os.path.exists(fixed):
+            return fixed, base
+        return os.path.join(path, "segments.json"), base
+    return path, os.path.dirname(os.path.abspath(path))
+
+
+def load_segments(path, raw=False):
+    """接受目录或 segments.json 路径。返回 (segments, 所在目录)。"""
+    seg_path, base = segments_path(path, raw=raw)
     if not os.path.exists(seg_path):
         raise FileNotFoundError("没有 segments.json：%s" % seg_path)
     with open(seg_path, encoding="utf-8") as fh:
@@ -92,19 +106,25 @@ def find_main(argv=None):
     ap.add_argument("--limit", type=int, default=20, help="最多显示几条命中，默认 20")
     ap.add_argument("--context", type=int, default=0,
                     help="每个命中再带上前后各 N 段，方便看上下文")
+    ap.add_argument("--raw", action="store_true",
+                    help="搜未经修改的 segments.json（默认优先用 fix 产出的 segments.fixed.json）")
     ap.add_argument("--json", action="store_true", help="stdout 只打一行 JSON")
     args = ap.parse_args(argv)
 
-    segments, base = load_segments(args.path)
+    seg_path, base = segments_path(args.path, raw=args.raw)
+    segments, base = load_segments(seg_path)
     hits = search(segments, args.query, args.limit)
+    name = os.path.basename(seg_path)
     if args.json:
         print(json.dumps({"query": args.query, "dir": os.path.abspath(base),
-                          "hits": hits}, ensure_ascii=False))
+                          "segments": name, "hits": hits}, ensure_ascii=False))
         return 0 if hits else 1
     if not hits:
-        print("没找到：%s" % " ".join(args.query), file=sys.stderr)
+        print("没找到：%s（搜的是 %s）" % (" ".join(args.query), name), file=sys.stderr)
+        if not args.raw and os.path.isdir(args.path) and name != FIXED:
+            print("  提示：改过词的话搜的是修正稿；要查原稿加 --raw", file=sys.stderr)
         return 1
-    print("%d 处命中（%s）" % (len(hits), " ".join(args.query)))
+    print("%d 处命中（%s，搜的是 %s）" % (len(hits), " ".join(args.query), name))
     seen = set()
     for h in hits:
         idx = h["index"]
@@ -145,6 +165,29 @@ def _trusted_input(base, cand, want_sha):
     raise ValueError("manifest 里的输入路径不在产物目录内，也不匹配 sha256：%s" % cand)
 
 
+def resolve_input(base, info):
+    """把 manifest.input.path 还原成一个真实存在的路径。
+
+    三种可能都有：产物目录里的文件名（新 manifest）、绝对路径、以及旧版留下的
+    「相对的原始输入路径」。只按「相对产物目录」解释会把后两种指错地方，
+    找不到就悄悄退到 audio.wav——抽帧报「一帧都没抽出来」、剪片剪出无声文件。
+    """
+    raw = (info or {}).get("path")
+    if not raw:
+        return None
+    cands = [raw]
+    if not os.path.isabs(raw):
+        cands.append(os.path.join(base, raw))
+        cands.append(os.path.join(base, os.path.basename(raw)))
+        cands.append(os.path.abspath(raw))
+    for cand in cands:
+        if os.path.isfile(cand):
+            # 一律回绝对路径：调用方要拿它写进日志、显示给用户，相对路径会因为
+            # 之后的工作目录变化指到别处
+            return os.path.abspath(cand)
+    return None
+
+
 def _source_media(base):
     """找原视频：manifest 记的输入优先，其次 video.mp4 / audio.wav。"""
     man_path = os.path.join(base, "manifest.json")
@@ -153,9 +196,7 @@ def _source_media(base):
             with open(man_path, encoding="utf-8") as fh:
                 man = json.load(fh)
             info = man.get("input") or {}
-            cand = info.get("path")
-            if cand and not os.path.isabs(cand):
-                cand = os.path.join(base, cand)   # 新 manifest 只记文件名
+            cand = resolve_input(base, info)
             trusted = _trusted_input(base, cand, info.get("sha256"))
             if trusted:
                 return trusted, "manifest"

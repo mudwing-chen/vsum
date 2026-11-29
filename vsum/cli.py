@@ -74,6 +74,33 @@ def overview():
     return "\n".join(lines)
 
 
+def ensure_out_dir(path):
+    """建 -o 目录；不可写就退回工作区的 out/<名字>。返回 (实际目录, 被换掉的原因)。
+
+    README 说「Windows 上优先非 C 盘」，但 agent 常常跑在只允许写工作区的沙箱里：
+    照着写 `-o D:\\vsum` 会直接 PermissionError（退出码 2），整次运行卡在选盘这一步。
+    选盘是建议，不是前提——写不了就退回能写的地方，并且把实际位置说清楚。
+    """
+    want = os.path.abspath(os.path.expanduser(path))
+    try:
+        os.makedirs(want, exist_ok=True)
+        probe = os.path.join(want, ".vsum-write-probe")
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("ok")
+        os.remove(probe)
+        return want, None
+    except OSError as exc:
+        reason = exc
+    fallback = os.path.join(os.getcwd(), "out", os.path.basename(want.rstrip("\\/")) or "vsum")
+    os.makedirs(fallback, exist_ok=True)   # 工作区也写不了：这不是选盘问题，让外层报错
+    return fallback, reason
+
+
+def _report_moved_out(want, got, reason):
+    print("warn: %s 不可写（%s），产物改落 %s"
+          % (want, getattr(reason, "strerror", None) or reason, got), file=sys.stderr)
+
+
 def _export_cmd(argv):
     ap = argparse.ArgumentParser(prog="vsum export", description="从 segments.json 重新导出四件套")
     ap.add_argument("--segments", required=True,
@@ -93,7 +120,10 @@ def _export_cmd(argv):
         # 空转写导出成四件套空文件、退出码 0，脚本会把它当成功；find/clip/pipeline
         # 都按错误处理，这里没理由例外。
         raise pipeline.InputError("segments 文件里没有可用段落：%s" % seg_path)
-    os.makedirs(args.out, exist_ok=True)
+    want = args.out
+    args.out, moved = ensure_out_dir(args.out)
+    if moved:
+        _report_moved_out(want, args.out, moved)
     clean_md = None
     if args.clean:
         from . import clean as clean_mod
@@ -190,6 +220,10 @@ def _run_main(argv, prog="vsum"):
     --json / --quiet 必须完全一致，否则「按文档写全名字」的脚本就解析不了。
     """
     args = _parse_main(argv, prog)
+    want = args.out
+    args.out, moved = ensure_out_dir(args.out)
+    if moved:
+        _report_moved_out(want, args.out, moved)
 
     def go():
         return pipeline.run(args.input, args.out, args.model, args.lang, args.pack,
@@ -232,6 +266,12 @@ def _fetch_cmd(argv):
     ap.add_argument("--force", action="store_true",
                     help="不复用上次下好的视频，强制重新抓取")
     args = ap.parse_args(argv)
+    if not args.dry_run:
+        # --dry-run 只打印计划：连目录都不该建
+        want = args.out
+        args.out, moved = ensure_out_dir(args.out)
+        if moved:
+            _report_moved_out(want, args.out, moved)
     info = fetch_mod.run(args.url, args.out, browser=args.browser, dry_run=args.dry_run,
                          headless=True if args.headless else None, profile=args.profile,
                          force=args.force)
@@ -287,6 +327,10 @@ def _batch_cmd(argv):
         raise pipeline.InputError("清单文件不存在：%s" % args.list)
     if args.jobs < 1:
         raise pipeline.InputError("--jobs 必须 >= 1")
+    want = args.out
+    args.out, moved = ensure_out_dir(args.out)
+    if moved:
+        _report_moved_out(want, args.out, moved)
     call = lambda: batch_mod.run(args.list, args.out, args.model, args.lang, args.pack,
                                  browser=args.browser,
                                  headless=True if args.headless else None,

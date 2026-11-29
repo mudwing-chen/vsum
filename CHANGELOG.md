@@ -2,7 +2,62 @@
 
 按「会改变产物」和「只是更方便」两类记。版本号遵循语义化版本。
 
-## 未发布 — 发行名改为 vsum-cli
+## 0.6.2 — 2026-11-29
+
+一个 agent 拿着 SKILL.md 在沙箱里真跑了一条视频，把「手册说的」和「实际撞的墙」摊开了。
+五处断点都在**判据与失败出口**上，不在主路径上。
+
+### 修复 · 五处断点
+
+- **短链在「认不认识」之前就断了**：`vsum fetch "v.douyin.com/xxx"`（分享文本里粘出来就是没有
+  `https://`）报「从 URL 里没认出视频 id」。两个原因叠着：urllib 不接受没有 scheme 的地址，
+  而 `resolve_redirect` 把异常吞掉、只回原串；抖音短链第一跳落在 `iesdouyin.com`，
+  它不在下载白名单里，于是被自己的域名闸门判成跨站。现在补 scheme、把跳转白名单
+  （`PAGE_HOSTS`，含 `iesdouyin.com`）与下载白名单分开，并把「跳转没成功」和「链接里本来没 id」
+  分成两条报错——这两种的修法完全不同。地址栏没 id 时再读一遍首屏 HTML。
+- **浏览器 profile 目录不可写就整条链路死**：`ensure_profile_dir` 以前吞掉 `OSError`、
+  照样把路径交给 driver，driver 只回一句 `cannot create default profile directory`（退出 3），
+  既不说哪个目录，也不给出路。现在按「默认 → `%TEMP%\vsum-chrome` → 工作区 `.vsum-profile`」
+  逐个真写一次探测，用第一个能写的并打 warn；全都不行才报错并说明用 `--profile` 指定。
+- **`find` 和 `fix` 互相打架**：`find` 读原始 `segments.json`，所以照 §5 改过词之后，
+  §3 的「摘要要点必须命中」自检**必然**报假警（原稿是「曲线你和」，摘要是「曲线拟合」）。
+  `find` / `clip` 现在默认读 `segments.fixed.json`（`--raw` 读原稿），输出第一行写明搜的是哪个文件。
+- **抽帧纠错在真视频上不响**：7 帧、画面真值抓得很准（`Introducing Claude Opus 5.5`）、候选 0 条。
+  形状 0.55、Soundex 一个 W100 一个 V100、长度也不同，原有三条通道一条都够不到。
+  新增两条通道——**同上下文换词**（前后 ≥2 字相同、中间一小段不同：`Web知识大赏`→`Vibe 知识大赏`、
+  `曲线你和`→`曲线拟合`）与**型号**（数字串相同 + 字母 Soundex 相同：`OBS5.5`→`Opus 5.5`）。
+  单字差异、数字串对不上、词数对不上仍然只报不改。候选 0 条时 `vsum ocr` 打印人工兜底三步，
+  `ocr.md` 也写明「0 条不等于没有错词」。
+- **摘要的残句判据只看长度**：`随着OBS5.5的发布,` 12 个字、带时间戳、过了所有阈值，但它不是句子。
+  新增 `summary.is_dangling()`：以逗号 / 顿号 / `的` / `随着` / `在于` 收尾的都算悬空；这类半句
+  不再进要点候选，`result.json` 多一个 `summary.fragments`，大于 0 时进 warnings。
+- **`-o` 不可写就退出 2**：手册让 agent 挑非系统盘，但沙箱只允许写工作区，`D:\vsum` 直接
+  PermissionError。`-o` 现在先真写一次探测，不可写就退回 `./out/<同名>` 并打 warn，退出码仍是 0。
+
+### 其它修复
+
+- **`vsum ocr` / `clip` 找不到原视频**：manifest 记的是「命令行的原始相对路径」时，读取侧会把它
+  当成「产物目录里的同名文件」，找不到就默默退到 `audio.wav`——抽帧报「一帧都没抽出来」，
+  剪片剪出无声文件。manifest 现在把目录外输入记成绝对路径，读取侧也兼容文件名/绝对/相对三种记法。
+- **`toolpath.which` 在当前目录找 exe**：CPython 3.12.10 起 `shutil.which` 会自己把 `.` 插回
+  path 最前面（`_win_path_needs_curdir`），传过滤后的 PATH 也挡不住。改成自己按 PATHEXT 扫
+  绝对目录，只接受绝对路径结果。
+
+### 文档
+
+- SKILL.md：`login douyin` 从「默认第一步」降为风控分支（多数视频不登录也能取）；短链三跳与
+  两种失败分开写；§3.5 说明 `find` 读修正稿，并写明「先 §5 改词，再回来看 §3」的顺序；
+  §4 的判据改成读 `summary.fragments`；§5 把 `--from-ocr` 提为推荐路径，并补「候选 0 条」的出口。
+- `references/terms.md` 增加「候选从哪来（五条通道）」与「候选 0 条怎么办」；
+  `platform.md` 增加短链三跳与 profile 退路；`cli.md` / `troubleshoot.md` 同步新行为。
+
+### 测试
+
+五处症状各有断言：裸短链补 scheme、`iesdouyin` 只在页面白名单、两种「没有 id」的报错、
+profile 退路、`find` 默认读修正稿 / `--raw` 读原稿、五条通道（含数字与词数护栏）、
+悬空半句、`-o` 退路、manifest 路径还原、`which` 剔除 `.`。
+
+### 未发布 — 发行名改为 vsum-cli
 
 - `pyproject.toml` 的 `name` 改成 `vsum-cli`，命令仍是 `vsum`。PyPI 上的 `vsum` 是另一个项目，
   撞名装错会得到完全不同的 CLI。所有安装提示（`doctor` / `browser` / `ocr`、README、SKILL）同步改成
@@ -10,7 +65,7 @@
 - `vsum doctor` 的 `dist` 行先查 `vsum-cli`、再查旧名 `vsum`；装成 PyPI 上那个 `vsum` 会直接报
   「装的是 PyPI 上的另一个 vsum」并给卸装命令。装对时显示 `mudwing-chen/vsum（vsum-cli）`。
 
-## 未发布 — 审计修复
+### 未发布 — 审计修复（同批进入 0.6.2）
 
 一轮外部审计把「按文档用」和「按默认用法用」的差距摊开了：默认路径（`vsum x.mp4 -o out`）
 一直是好的，最扎眼的几个问题全藏在文档写着、但测试没覆盖的分支里。

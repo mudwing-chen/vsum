@@ -12,7 +12,7 @@
 | `vsum fetch URL -o DIR` | 只抓取：抖音 / B站 / YouTube → 本地视频 |
 | `vsum login douyin` | 扫码登录（会开可见窗口），登录态存进独立 profile |
 | `vsum batch LIST -o DIR` | 一串链接或清单文件，默认串行，失败不中断 |
-| `vsum find DIR 关键词...` | 在逐字稿里搜，命中项带 `[mm:ss]` |
+| `vsum find DIR 关键词...` | 在逐字稿里搜，命中项带 `[mm:ss]`；默认读 `segments.fixed.json`，`--raw` 才读原稿 |
 | `vsum clip DIR mm:ss -o FILE` | 按时间点剪出那一段（前后各留 1.5 秒） |
 | `vsum ocr DIR` | 抽帧 OCR，用画面上的拼写核对专名 |
 | `vsum fix DIR` | 按词表修正（默认只预演，`--apply` 才写盘） |
@@ -55,8 +55,12 @@
 （给并行进程分卡，串行也认第一个）。
 
 `vsum ocr` 另有 `--every S`（均匀抽帧）、`--times 00:10,00:30`（指定时间点，优先级最高）、
-`--limit N`（默认 24）。`vsum find` 另有 `--context N`、`--limit N`、`--json`。
-`vsum fix` 另有 `--apply`、`--apply-medium`、`--from-ocr`、`--json`。
+`--limit N`（默认 24）。`vsum find` 另有 `--context N`、`--limit N`、`--raw`、`--json`。
+`vsum fix` 另有 `--apply`、`--apply-medium`、`--from-ocr`、`--terms`、`--json`。
+
+`-o` 目录不可写时（沙箱只放行工作区、盘符不存在、目录只读），`vsum` / `vsum fetch` /
+`vsum export` / `vsum batch` / `vsum ocr` 会退到 `./out/<同名>`，并在 stderr 打一行
+`warn: … 不可写，产物改落 …`。退出码仍是 0——选盘是建议，不是前提。
 
 ## 环境变量
 
@@ -87,9 +91,9 @@
 | `segments.json` | 段级数据：`start` `end` `text` `avg_logprob` `no_speech_prob` `compression_ratio` `temperature` |
 | `manifest.json` | 输入 sha256、解码参数、模型、设备、产物清单、告警（`warnings` 是句子列表，逐条明细在 `export`） |
 | `export.source.json` | 导出所用 segments 的路径 + sha256 + cue 数 |
-| `result.json` | 机器可读结论：`ok` `counts` `reused` `summary{mode,bullets,dropped}` `sha256` `warnings` |
+| `result.json` | 机器可读结论：`ok` `counts` `reused` `summary{mode,bullets,dropped,fragments}` `sha256` `warnings`；`fragments` 是悬空半句（没说完的要点）条数 |
 | `play.json` | 链接抓取才有：`source_url`、平台、id |
-| `ocr.md` / `ocr.json` | `vsum ocr` 的候选修正与逐帧对照 |
+| `ocr.md` / `ocr.json` | `vsum ocr` 的候选修正（形状/读音/逐字/同上下文/型号 五条通道）与逐帧对照；候选 0 条时给兜底三步 |
 | `avg_logprob` 低的一批 | `result.counts.low_conf` 与 md 里的 `⚠` 同一批段（约 10%，同分整组进或整组不进） |
 
 ## 退出码
@@ -98,7 +102,7 @@
 |---|---|
 | 0 | 成功 |
 | 1 | `vsum find` 没有命中（不算错误） |
-| 2 | 用法或输入错误（文件不存在、参数不对、JSON 坏了、`clip` 的时间格式不对或不在任何一段里、`segments.json` 为空） |
+| 2 | 用法或输入错误（文件不存在、参数不对、JSON 坏了、`clip` 的时间格式不对或不在任何一段里、`segments.json` 为空、`-o` 和工作区都写不了） |
 | 3 | 缺依赖或依赖起不来（faster-whisper / selenium / ffmpeg、CUDA DLL、模型加载失败） |
 | 4 | 转写、抓取或剪片失败（VAD 全滤掉、OOM 降档后仍失败、下载失败、找不到原视频） |
 | 5 | 评测不达标（`eval --min-cer` / `holdout --max-cer`），或 `batch` 有失败项 |

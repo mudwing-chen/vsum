@@ -293,6 +293,35 @@ check("pyproject 与包版本一致",
       _pm is not None and _pm.group(1) == _pkg_version,
       (_pm.group(1) if _pm else None, _pkg_version))
 
+# -o 不可写：手册说「Windows 上优先非 C 盘」，但 agent 跑在只能写工作区的沙箱里，
+# 照做会得到「没有写权限」直接退出 2。选盘是建议，不是前提。
+from vsum import cli as cli_mod  # noqa: E402
+import io as _io  # noqa: E402
+from contextlib import redirect_stderr as _red_err  # noqa: E402
+
+_block = mkdtemp()
+_blocker = os.path.join(_block, "blocker")
+with open(_blocker, "w", encoding="utf-8") as fh:
+    fh.write("我是一个文件，不是目录")
+_old_cwd = os.getcwd()
+try:
+    os.chdir(_block)
+    _want = os.path.join(_blocker, "sub")
+    _got, _moved = cli_mod.ensure_out_dir(_want)
+    check("不可写就退回可写目录", _moved is not None and os.path.isdir(_got), (_got, _moved))
+    check("退回的是工作区 out/<名字>",
+          os.path.abspath(_got) == os.path.abspath(os.path.join(_block, "out", "sub")), _got)
+    _err = _io.StringIO()
+    with _red_err(_err):
+        cli_mod._report_moved_out(_want, _got, _moved)
+    check("退回时明确告诉用户落在哪", "改落" in _err.getvalue() and _got in _err.getvalue(),
+          _err.getvalue())
+    _ok, _none = cli_mod.ensure_out_dir(os.path.join(_block, "fine"))
+    check("可写目录原样返回", _none is None and os.path.isdir(_ok), (_ok, _none))
+finally:
+    os.chdir(_old_cwd)
+    shutil.rmtree(_block, ignore_errors=True)
+
 if FAIL:
     for f in FAIL:
         print("FAIL " + f)

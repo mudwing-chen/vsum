@@ -281,6 +281,39 @@ check("逐行匹配取最像的那一行",
       ocr.best_line("标题卡\n最近，你应该很难躲开这种视频", "最近,你应该很难躲开这种视频")
       == "最近，你应该很难躲开这种视频")
 
+# 同上下文换词：前三条通道全够不到的真实案例。
+# Web/知识大赏：形状 0.55、Soundex W100 vs V100；OBS5.5/Opus 5.5：长度和形状都差很远
+ctx = ocr.context_diffs("Web知识大赏", "Vibe 知识大赏")
+check("上下文一致就能抓到 Web -> Vibe", ("Web", "Vibe", True) in ctx, ctx)
+ctx = ocr.context_diffs("这个视频是曲线你和的", "这个视频是曲线拟合的")
+check("中文同上下文换词", ("你和", "拟合", True) in ctx, ctx)
+ctx = ocr.context_diffs("OBS5.5", "Opus 5.5")
+check("数字粘连一起换（不留 opus5.5）", ("OBS5.5", "Opus 5.5", True) in ctx, ctx)
+check("数字对不上不自动改",
+      all(not ok for _, _, ok in ocr.context_diffs("今天订阅10万", "今天预订20万")),
+      ocr.context_diffs("今天订阅10万", "今天预订20万"))
+check("单字差异只参考", ocr.context_diffs("这个功能很好用", "这个功能真好用") == [("很", "真", False)],
+      ocr.context_diffs("这个功能很好用", "这个功能真好用"))
+check("两句都不是同一句就不猜", ocr.context_diffs("完全不同的两句话啊", "这里说的是别的东西") == [])
+
+# 型号：标题卡是一整句英文，台词里只念了型号
+ver = ocr.version_tokens("Introducing Claude Opus 5.5", {"obs5.5": 1})
+check("型号通道命中 OBS5.5 -> Opus 5.5",
+      ver and ver[0]["canonical"] == "Opus 5.5" and ver[0]["surface"] == "obs5.5", ver)
+check("型号通道标成 version", ver and ver[0]["why"] == "version", ver)
+check("转写本来就是画面写法就不报",
+      ocr.version_tokens("Opus 5.5", {"opus": 1, "5.5": 1}) == [],
+      ocr.version_tokens("Opus 5.5", {"opus": 1, "5.5": 1}))
+
+# 候选为 0 时报告要给出路，不能让人以为闭环了
+doc0 = {"engine": "fake", "frames": 1, "ocr_pairs": [
+    {"sec": 0.0, "frame": "t0.jpg", "ocr": "完全对不上的画面", "score": 0.9,
+     "match_sec": None, "similarity": 0.0, "transcript": "", "diffs": [], "context": []}],
+    "candidates": []}
+md0 = ocr._report(doc0)
+check("0 候选也写清「0 条不等于没问题」", "0 条" in md0 and "不等于" in md0, md0)
+check("0 候选给了词表兜底", "--terms" in md0, md0)
+
 if FAIL:
     print("FAIL\n" + "\n".join(FAIL))
     sys.exit(1)

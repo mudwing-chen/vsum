@@ -13,6 +13,7 @@ Safari 的一次性准备（显式 --browser safari 才需要）：
 import os
 import platform
 import re
+import tempfile
 import time
 
 from .toolpath import which
@@ -55,28 +56,85 @@ def safari_hint():
             "Safari 不支持无头，运行时会弹窗口（正常）。")
 
 
-def profile_dir(override=None):
-    """独立 profile 目录：--profile > VSUM_BROWSER_PROFILE > 平台默认（见 default_profile）。"""
+def _raw_profile(override=None):
+    """用户要的 profile 目录（未做可写性判断）：--profile > VSUM_BROWSER_PROFILE > 平台默认。"""
     raw = override or os.environ.get("VSUM_BROWSER_PROFILE") or default_profile()
     return os.path.abspath(os.path.expanduser(raw))
 
 
+# 真正用上的目录。默认位置不可写时（沙箱只允许写工作区、%LOCALAPPDATA% 被锁、
+# 家目录只读），实际用的是临时目录；profile_dir() 必须报同一个，否则日志和现场对不上。
+_CHOSEN = {}
+
+
+def profile_dir(override=None):
+    """独立 profile 目录：--profile > VSUM_BROWSER_PROFILE > 平台默认（见 default_profile）。"""
+    raw = _raw_profile(override)
+    return _CHOSEN.get(raw, raw)
+
+
+def profile_candidates(override=None):
+    """可写的 profile 目录候选，按优先级。显式指定时不再猜别的目录。"""
+    raw = _raw_profile(override)
+    out = [raw]
+    if not (override or os.environ.get("VSUM_BROWSER_PROFILE")):
+        out.append(os.path.join(tempfile.gettempdir(), "vsum-chrome"))
+        out.append(os.path.join(os.getcwd(), ".vsum-profile"))
+    seen, uniq = set(), []
+    for path in out:
+        if path not in seen:
+            seen.add(path)
+            uniq.append(path)
+    return uniq
+
+
+def profile_fallback(override=None):
+    """默认位置不可写时返回 (原本要用的目录, 实际用的目录)，否则 None。"""
+    want = _raw_profile(override)
+    got = profile_dir(override)
+    return (want, got) if got != want else None
+
+
+def _writable_dir(path):
+    """建目录并真切一个文件——只信 makedirs 会漏掉「目录在但只读」的情况。"""
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        probe = os.path.join(path, ".vsum-write-probe")
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("ok")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
 def ensure_profile_dir(override=None):
-    """建好 profile 目录并把权限收到 0700。
+    """建好 profile 目录并把权限收到 0700；默认位置不可写就换一个，全都不可写才报错。
 
     这个目录里放的是登录后的 cookie（sessionid 等价于账号），默认位置在家目录下，
     别的本机账户不该能读。已存在的目录也 chmod 一次：老版本建的是默认 umask 权限。
+
+    以前这里吞掉 OSError、照样把路径交给 driver，driver 只会回一句
+    `cannot create default profile directory`（退出码 3），既没说哪个目录、
+    也没给出路——agent 只能反复重试或自己造流程。
     """
-    path = profile_dir(override)
-    try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
-    except OSError:
-        return path
-    try:
-        os.chmod(path, 0o700)
-    except OSError:      # Windows 上 chmod 只管只读位，忽略
-        pass
-    return path
+    raw = _raw_profile(override)
+    tried = []
+    for path in profile_candidates(override):
+        if _writable_dir(path):
+            try:
+                os.chmod(path, 0o700)
+            except OSError:      # Windows 上 chmod 只管只读位，忽略
+                pass
+            _CHOSEN[raw] = path
+            return path
+        tried.append(path)
+    raise BrowserError(
+        "建不了可写的浏览器 profile 目录：%s。换一个可写目录再试："
+        "加 `--profile <目录>`（例如产物目录下的 .browser-profile），"
+        "或设环境变量 VSUM_BROWSER_PROFILE；登录态就存在这个目录里，"
+        "换目录等于要重新扫码。" % "、".join(tried))
+
 
 
 def windows_candidates(env=None):

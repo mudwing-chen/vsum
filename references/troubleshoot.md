@@ -37,6 +37,10 @@
 | 专有名词被转成同音词 | 抽帧核查；画面拼写才算数，见 [terms.md](terms.md) |
 | `--summary llm` 失败 | 检查 `--llm-url` 是否是 OpenAI 兼容 base（到 `/v1` 为止），失败会自动退回抽取式并在 `warnings` 里说明 |
 | 摘要比原文短很多 | `result.json` 的 `summary.dropped` 是回查被删的条数；删得多说明要点不是原文子串 |
+| 摘要要点读不通（半句话） | `summary.fragments` > 0：以逗号 / `的` / `随着` 收尾的悬空句。别直接交付，改读 `transcript.md` 自己写（SKILL.md §4） |
+| `find` 没命中，但摘要里明明有这句 | 改过词之后 `find` 读的是 `segments.fixed.json`；要查原稿加 `--raw`。顺序：先 `fix --apply`，再自检 |
+| `warn: … 不可写，产物改落 …` | `-o` 目录写不了，vsum 已退回 `./out/<同名>`；把实际目录告诉用户，不要再换盘重试 |
+| `建不了可写的浏览器 profile 目录` | 默认、`%TEMP%`、当前目录三个候选都不可写；`--profile <可写目录>` 指定一个（换目录要重新扫码） |
 | 链接抓取报浏览器错误 | `vsum doctor` 看 `browser` 行；装 Chrome/Edge，或 `--browser` 指定 |
 | 代理干扰下载 | urllib **会**吃 `http_proxy` / `https_proxy`（老版本这里写反了）：不想走代理就 `set http_proxy=` 清掉；抖音直链下载也不吃 `--proxy` 参数，只认环境变量 |
 
@@ -59,7 +63,7 @@
 |---|---|
 | 0 | 成功 |
 | 1 | `vsum find` 没有命中 |
-| 2 | 输入/参数问题（文件不存在、JSON 坏了、`clip` 的时间格式不对或不在任何一段里） |
+| 2 | 输入/参数问题（文件不存在、JSON 坏了、`clip` 的时间格式不对或不在任何一段里、`-o` 和工作区都写不了） |
 | 3 | 依赖缺失或起不来（ffmpeg / faster-whisper / selenium、CUDA DLL、模型加载失败） |
 | 4 | 转写、抓取或剪片失败（VAD 全滤掉、OOM 降档后仍失败、下载失败、找不到原视频） |
 | 5 | 评测不达标（`eval --min-cer` / `holdout --max-cer`），或 `batch` 有失败项 |

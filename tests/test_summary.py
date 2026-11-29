@@ -215,6 +215,34 @@ check("单段超预算也单独成块",
       len(summary.chunks([{"start": 0.0, "text": "长" * (summary.CHUNK_CHARS * 2)}])) == 1)
 check("llm_bullets 无 url 返回三元组", summary.llm_bullets(many, None, "x") == (None, None, 0, 0))
 
+# 悬空半句：只数长度拦不住。「随着OBS5.5的发布,」12 个字、带时间戳、过所有阈值，
+# 但它不是一句话——真实反馈里这条让整份摘要作废
+check("逗号结尾算半句", summary.is_dangling("随着OBS5.5的发布,") is True)
+check("全角逗号也算", summary.is_dangling("随着OBS5.5的发布，") is True)
+check("「的」结尾算半句", summary.is_dangling("这是最重要的一条的") is True)
+check("「随着」开头没说完", summary.is_dangling("随着大模型的普及") is False,
+      "「随着…普及」本身收住了，不该误杀")
+check("以介词收尾算半句", summary.is_dangling("这个功能的核心在于") is True)
+check("正常句子不算", summary.is_dangling("总分烤了4.3分") is False)
+check("句号结尾不算", summary.is_dangling("他走了。") is False)
+check("空串算半句", summary.is_dangling("  ") is True)
+semi = [{"start": 13.0, "end": 16.0, "text": "随着OBS5.5的发布,"},
+        {"start": 20.0, "end": 24.0, "text": "这次发布会最值得看的是价格"}]
+check("半句不进候选",
+      [c["text"] for c in summary.candidates(semi, RULES)] == ["这次发布会最值得看的是价格"],
+      summary.candidates(semi, RULES))
+md_semi, _, _, _, warn_semi = summary.build(semi, {"title": "s", "duration_sec": 24.0,
+                                                   "low_conf": set()}, rules=RULES)
+check("抽出来的摘要里没有半句", not any("悬空" in w for w in warn_semi), warn_semi)
+only_semi = [{"start": 13.0, "end": 16.0, "text": "随着OBS5.5的发布,"}]
+md_only, _, bullets_only, _, _ = summary.build(
+    only_semi, {"title": "s", "duration_sec": 16.0, "low_conf": set()}, rules=RULES)
+check("整段都是半句时不出要点（宁可空）", bullets_only == 0, md_only)
+
+check("fragments 数得出", len(summary.fragments(
+    "- 随着OBS5.5的发布, [00:13]\n- 这次发布会最值得看的是价格 [00:20]\n")) == 1,
+    summary.fragments("- 随着OBS5.5的发布, [00:13]\n- 这次发布会最值得看的是价格 [00:20]\n"))
+
 if FAIL:
     print("FAIL\n" + "\n".join(FAIL))
     sys.exit(1)

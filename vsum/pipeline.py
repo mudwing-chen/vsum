@@ -213,12 +213,16 @@ def run(src, out_dir, model="small", language="zh", pack=None,
     source_url = None
     title = None
     fetch_warnings = []
-    if src.startswith(("http://", "https://")):
-        from . import fetch as fetch_mod
+    from . import fetch as fetch_mod
+    # 分享文本里粘出来的链接常常没有 https://：只认 "http" 开头会把它们当成文件路径，
+    # 报「找不到输入文件」。认得出的域名一律按链接走，同名文件仍然优先当文件。
+    is_link = (src.startswith(("http://", "https://"))
+               or (fetch_mod.detect(src) is not None and not os.path.exists(src)))
+    if is_link:
         # 目录留给 fetch 自己建：它要先认链接类型，不认识的链接不该留下空目录
         info = fetch_mod.run(src, out_dir, browser=browser,
                              headless=headless, profile=profile, force=force)
-        source_url = src
+        source_url = fetch_mod.as_url(src)
         title = info.get("title")
         fetch_warnings = list(info.get("warnings") or [])
         src = info.get("video") or os.path.join(out_dir, "video.mp4")
@@ -327,7 +331,10 @@ def run(src, out_dir, model="small", language="zh", pack=None,
         "corrections_applied": sum(1 for r in corrections if r.get("applied")),
     }
     # overview_verified 只对抽取式为真：LLM 的「一句话」是模型改写，回查门只约束要点
+    frags = summary_mod.fragments(md_text)
     summary_info = {"mode": used_mode, "bullets": bullets, "dropped": dropped,
+                    # 悬空半句（没说完的要点）条数：判据读这个，别自己数长度
+                    "fragments": len(frags),
                     "overview_verified": used_mode != "llm"}
     # manifest 先写、result.json 最后写：result.json 里的 ok 是「这一轮跑完了」的唯一
     # 凭据（batch 靠它跳过），它必须最后一个落地，中途失败时目录里不能有半新半旧的组合。

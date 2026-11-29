@@ -62,6 +62,33 @@ check("从 /video/ 取 id", fetch.aweme_id_of("https://www.douyin.com/video/7300
 check("从 modal_id 取 id", fetch.aweme_id_of("https://www.douyin.com/?modal_id=7300000000000000002") == "7300000000000000002")
 check("短链取不到 id", fetch.aweme_id_of("https://v.douyin.com/abc/") is None)
 
+# 分享文本里粘出来的链接没有 scheme：不补的话 urllib 报 unknown url type，
+# resolve 静默失败，最后被报成「没认出视频 id」（真实反馈里的第一个症状）
+check("裸 host 补上 https", fetch.as_url("v.douyin.com/UIknNpXybIU/") == "https://v.douyin.com/UIknNpXybIU/")
+check("已有 scheme 不动", fetch.as_url("https://v.douyin.com/abc/") == "https://v.douyin.com/abc/")
+check("空串还是空串", fetch.as_url("  ") == "")
+# 地址栏没 id 时再读首屏 HTML
+check("HTML 里取 aweme_id",
+      fetch.aweme_id_from_html('{"aweme_id":"7300000000000000009"}') == "7300000000000000009")
+check("HTML 里取分享页 id",
+      fetch.aweme_id_from_html('<a href="/share/video/7300000000000000010/">') == "7300000000000000010")
+check("HTML 里没有就 None", fetch.aweme_id_from_html("<html>没有</html>") is None)
+
+# 短链第一跳落在 iesdouyin.com：它在页面白名单里、不在下载白名单里
+_dns = fetch._resolve_hits
+fetch._resolve_hits = lambda host: [(2, 1, 6, "", ("93.184.216.34", 0))]
+try:
+    share = "https://www.iesdouyin.com/share/video/7300000000000000001/?region=CN"
+    fetch._check_url(share, page=True)
+    check("iesdouyin 页面跳转放行", True)
+    try:
+        fetch._check_url(share)
+        check("iesdouyin 不能当直链下载", False)
+    except fetch.FetchError:
+        check("iesdouyin 不能当直链下载", True)
+finally:
+    fetch._resolve_hits = _dns
+
 check("Safari 提示含 safaridriver", "safaridriver" in browser.safari_hint())
 check("Safari 提示含「允许远程自动化」", "允许远程自动化" in browser.safari_hint())
 
@@ -470,6 +497,25 @@ except fetch.FetchError:
 else:
     check("不认识的链接抛 FetchError", False)
 check("不认识的链接不留空目录", not os.path.exists(leftover), leftover)
+
+# 短链失败要分开报：跳转失败 vs 链接里本来没 id，两种修法完全不同
+_resolve_page = fetch.resolve_page
+try:
+    fetch.resolve_page = lambda url, timeout=15: (
+        "https://v.douyin.com/abc123/", "", "Connection reset by peer")
+    err = fetch._no_id_error("v.douyin.com/abc123/", "https://v.douyin.com/abc123/",
+                             "Connection reset by peer")
+    check("跳转失败时带上真实原因", "Connection reset by peer" in str(err), err)
+    check("跳转失败时指向网络/完整链接", "完整链接" in str(err), err)
+
+    fetch.resolve_page = lambda url, timeout=15: (
+        "https://www.iesdouyin.com/share/video/7300000000000000001/",
+        '{"aweme_id":"7300000000000000001"}', None)
+    plan = fetch.douyin("v.douyin.com/abc123/", os.path.join(tempfile.mkdtemp(), "p"), dry_run=True)
+    check("裸短链 dry-run 认出 id", plan.get("awemeId") == "7300000000000000001", plan)
+    check("裸短链 dry-run 补了 scheme", plan.get("url", "").startswith("https://"), plan)
+finally:
+    fetch.resolve_page = _resolve_page
 
 if FAIL:
     for f in FAIL:

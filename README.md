@@ -36,6 +36,9 @@ vsum clip out/ 03:41 -o clip.mp4
 
 > 摘要是草稿，结论以 `transcript.md` 为准。
 
+`-o` 给了一个写不了的位置（沙箱只放行工作区、盘符不存在、目录只读）时，vsum 不会卡在那里：
+它退到 `./out/<同名>`，在 stderr 打一行 `warn: … 不可写，产物改落 …`，退出码仍是 0。
+
 ## 它会自己发现写错了
 
 专名和产品名语音模型几乎必错，而正确写法往往就印在画面上。`vsum ocr` 抽帧读画面来核对
@@ -145,7 +148,7 @@ vsum clip out/ 01:14 -o clip.mp4            # 剪出那一段，前后各留 1.5
 | `vsum fetch URL -o DIR` | 只抓取：抖音 / B站 / YouTube → 本地视频 |
 | `vsum login douyin` | 扫码登录，登录态存进独立 profile |
 | `vsum batch LIST -o DIR` | 一串链接或清单文件，串行跑，失败不中断 |
-| `vsum find DIR 关键词...` | 在逐字稿里搜，命中项带 `[mm:ss]` |
+| `vsum find DIR 关键词...` | 在逐字稿里搜，命中项带 `[mm:ss]`；默认读修正稿，`--raw` 读原稿 |
 | `vsum clip DIR mm:ss -o FILE` | 按时间点剪出那一段（前后各留 1.5 秒） |
 | `vsum ocr DIR` | 抽帧 OCR，用画面上的拼写核对专名 |
 | `vsum fix DIR` | 按词表修正（默认只预演，`--apply` 才写盘） |
@@ -168,6 +171,9 @@ $ vsum find out/ 价格
 ```
 
 `find` 支持多个词（全部命中才显示）、`--context N` 带上下文、`--json` 给程序用。
+目录里同时有 `segments.json` 和 `segments.fixed.json` 时，`find` 默认读**修正稿**——
+`vsum fix --apply` 改过词之后，拿原稿搜「改对之后的写法」必然搜不到，那不是产物坏了。
+要查未经修改的原稿加 `--raw`，输出第一行会写清搜的是哪个文件。
 `clip` 从 `manifest.json` 记的原视频剪，找不到视频就剪 `audio.wav`。
 
 默认模型是 `small`。不同机器的数字不能互相比较，所以下面两组分开写，来源和命令都列出来，
@@ -282,15 +288,24 @@ vsum ocr out/ --every 30         # 也可以按间隔扫一遍，找标题卡/�
 - `ocr.json`：同样内容的机器可读版本
 - `frames/`：抽出来的 jpg，可以直接看
 
-**中英文都出候选**，两套机制：
+**中英文都出候选**，五条通道：
 
-| 语言 | 依据 | 例子 |
+| 通道 | 依据 | 例子 |
 |---|---|---|
-| 英文 | 形状相似度 ≥0.8，或读音骨架相同（Soundex） | `Cloud`→`Claude`、`GPD`→`GPT` |
-| 中文 | 带一个上下文的逐字差异 | `有加奖`→`有嘉奖`、`罗大`→`罗那` |
+| 形状 | 相似度 ≥0.8 | `Cloude`→`Claude` |
+| 读音 | Soundex 骨架相同，相似度 ≥0.6 | `Cloud`→`Claude`、`GPD`→`GPT` |
+| 逐字（中文） | 带一个上下文的逐字差异 | `有加奖`→`有嘉奖`、`罗大`→`罗那` |
+| 同上下文 | 前后至少两字一样、中间一小段不同 | `Web知识大赏`→`Vibe 知识大赏`、`曲线你和`→`曲线拟合` |
+| 型号 | 数字串相同 + 字母部分读音相同 | `OBS5.5`→`Opus 5.5`（标题卡是整句英文时走这条） |
 
 中文为什么不给单字：`大`→`那` 这种替换会命中别的句子。带上前后各一个字，
 就变成只在那个词里生效的替换；单字差异只在 `ocr.md` 里展示，不进候选。
+数字串对不上、词数对不上的差异同样只报不改（`10万`/`20万` 常是实时计数）。
+
+**候选 0 条不等于没有错词**：五条通道都要求「画面和转写对得上同一句」，标题卡和口播
+错位时就够不到。真遇到 0 条时 `vsum ocr` 会打印兜底三步——读 `ocr.md` 的逐帧对照、
+手写一份词表、`vsum fix --terms`。这不只是提示：真实跑一轮时就是 7 帧、画面真值抓得很准、
+候选 0 条，最后手写词表补了 14 处。
 
 候选只是候选，但可以直接接回修正（不用手抄词表）：
 
@@ -322,9 +337,15 @@ vsum mine out/                   # 挖词表外的变体候选（需人工确认
 | Linux | CI 跑全部测试 |
 | Windows | P106 + Win11 实测：转写 / 导出 / find / clip 通过；抖音短链 → detail 接口 → 下载 → 转写 全链路通过（Edge 158） |
 
-链接抓取：抖音走 Chrome / Edge 的页面接口（先 `vsum login douyin` 扫码一次），
-B站 / YouTube 走 yt-dlp（`pip install 'vsum-cli[yt] @ git+https://github.com/mudwing-chen/vsum'`）。
+链接抓取：抖音走 Chrome / Edge 的页面接口，B站 / YouTube 走 yt-dlp
+（`pip install 'vsum-cli[yt] @ git+https://github.com/mudwing-chen/vsum'`）。
+多数视频不登录也能取，`vsum login douyin` 只在真撞上风控时需要——扫码一次，登录态存进独立 profile。
 注意发行名是 `vsum-cli`：装 extras 要用 `包名[extra] @ git+…` 的写法，别裸装 `vsum[yt]`（那是别人的项目）。
+
+抖音短链是三跳：`v.douyin.com/xxx` → `iesdouyin.com/share/video/<id>` → `www.douyin.com/video/<id>`。
+id 只在第二跳后才有，所以「没认出视频 id」几乎都是第一跳没成功（代理 / DNS / 防火墙），
+不是链接给错了。`vsum fetch` 现在把这两种情况分开报，并会自己补 `https://`（分享文本里粘出来的
+链接通常没有 scheme）。
 
 ## 已知限制
 

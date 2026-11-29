@@ -41,6 +41,33 @@ def norm(text):
     return "".join(ch for ch in text if not unicodedata.category(ch)[0] in "PZ").lower()
 
 
+# 以这些字收尾，句子一定还没说完
+DANGLING_TAIL = "，,、；;：:的"
+# 以这些词收尾，后面必然还挂着一个宾语/补语
+DANGLING_WORD = ("随着", "根据", "对于", "关于", "为了", "通过", "作为", "因为",
+                 "虽然", "如果", "而且", "以及", "并且", "但是", "所以", "然后",
+                 "在于", "由于")
+# 句末标点：有了它就不是悬空
+SENT_END = "。！？!?…\"'”’)）]】"
+
+
+def is_dangling(text):
+    """这句话是不是「半句」：悬空的要点不是要点。
+
+    只数长度拦不住它。实测一条 12 个字、带时间戳、过了所有阈值的要点是
+    「随着OBS5.5的发布,」——它不是句子，摘要的第一条就不能读。判据看的是
+    「有没有收住」：以逗号/顿号/的 收尾，或以连词/介词收尾，都不算收住。
+    """
+    t = (text or "").strip().rstrip("\u3000")
+    if not t:
+        return True
+    if t[-1] in SENT_END:
+        return False
+    if t[-1] in DANGLING_TAIL:
+        return True
+    return any(t.endswith(w) for w in DANGLING_WORD)
+
+
 def score(text, rules):
     s = 0
     if any(ch.isdigit() for ch in text):
@@ -95,6 +122,9 @@ def candidates(segments, rules):
         for raw in SPLIT.split(seg.get("text") or ""):
             text = raw.strip()
             if len(text) < 6 or len(text) > 90:
+                continue
+            # 悬空的半句不进候选：它不是「短」，是没说完（见 is_dangling）
+            if is_dangling(text):
                 continue
             key = norm(text)
             if not key or key in seen:
@@ -612,5 +642,21 @@ def build(segments, meta, mode="extractive", llm_url=None, llm_model=None,
     md = prune_empty(md)
     if dropped:
         warnings.append("摘要 %d 条未通过回查，已删除" % dropped)
+    # 回查门只查「有没有出处」，不查「是不是一句人话」。悬空半句照样能在原文里
+    # 找到出处，所以单独再数一遍，交给调用方（SKILL.md 的判据读这个数）。
+    frags = fragments(md)
+    if frags:
+        warnings.append("摘要里有 %d 条悬空半句（没说完），别直接交付：%s"
+                        % (len(frags), "、".join(frags[:3])))
     bullets = sum(1 for line in md.splitlines() if BULLET.match(line))
     return md, mode, bullets, dropped, warnings
+
+
+def fragments(md):
+    """摘要里的悬空半句（没说完的要点）。result.json 的 summary.fragments 数它的长度。"""
+    out = []
+    for line in (md or "").splitlines():
+        m = BULLET.match(line)
+        if m and is_dangling(m.group(1)):
+            out.append(m.group(1))
+    return out

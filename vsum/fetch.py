@@ -34,6 +34,11 @@ DOWNLOAD_HOSTS = ("douyin.com", "douyinvod.com", "bytecdn.cn", "bilivideo.com",
                   "bilibili.com", "akamaized.net", "googlevideo.com", "youtube.com",
                   "ytimg.com")
 
+# 页面跳转比下载宽松一档：抖音短链的第一跳是 v.douyin.com → iesdouyin.com/share/video/<id>，
+# 而 iesdouyin.com 不在下载白名单里。少了这一条，短链会在自己家的域名上被判「跨站」，
+# resolve 静默失败，最后报成「从 URL 里没认出视频 id」——错在解析，报在识别。
+PAGE_HOSTS = DOWNLOAD_HOSTS + ("iesdouyin.com",)
+
 # 小到这个程度的「视频」肯定是错误页/半截文件
 MIN_BYTES = 64 * 1024
 
@@ -96,17 +101,42 @@ def _host_allowed(host):
     return False
 
 
+def _page_host_allowed(host):
+    host = (host or "").lower().rstrip(".")
+    for domain in PAGE_HOSTS:
+        if host == domain or host.endswith("." + domain):
+            return True
+    return False
+
+
+def as_url(url):
+    """补 scheme：用户常直接粘 `v.douyin.com/xxx`（分享文本里就是这样），不带 https://。
+
+    detect()/ _host_of 已经能认裸 host，但 urllib 的 Request 会直接报
+    `unknown url type: v.douyin.com/...`，而 resolve_redirect 把它吞掉，
+    于是整个错误被报成「没认出视频 id」。补全放在最前面，后面全按完整 URL 走。
+    """
+    raw = (url or "").strip()
+    if not raw or "://" in raw:
+        return raw
+    return "https://" + raw.lstrip("/")
+
+
 def _resolve_hits(host):
     """DNS 解析。单独包一层是为了测试能 monkeypatch（不真解析、不联网）。"""
     return socket.getaddrinfo(host, None)
 
 
-def _check_url(url):
+def _check_url(url, page=False):
     """下载地址闸门：只允许 https + 白名单域名 + 解析结果不是内网/保留地址。
 
     play_addr 是接口返回体里的字段（页面上下文取得，可能被风控页/篡改影响），
     urlopen 本身还会接受 file:// 和任意重定向，所以在这里一次性挡掉。
+
+    page=True 是「跟页面跳转」用的：抖音短链第一跳落在 iesdouyin.com，
+    它不在下载白名单里，但确实是官方域名（见 PAGE_HOSTS）。
     """
+    allowed = _page_host_allowed if page else _host_allowed
     raw = (url or "").strip()
     try:
         parsed = urllib.parse.urlparse(raw)
@@ -115,7 +145,7 @@ def _check_url(url):
         raise FetchError("看不懂的下载地址：%s（%s）" % (raw[:120], exc))
     if parsed.scheme.lower() != "https":
         raise FetchError("拒绝下载这个地址（只允许 https）：%s" % (raw[:120] or "(空)"))
-    if not host or not _host_allowed(host):
+    if not host or not allowed(host):
         raise FetchError("拒绝下载这个地址（不在允许的域名里）：%s" % raw[:120])
     try:
         hits = _resolve_hits(host)
@@ -158,12 +188,12 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
 class _AllowedHostRedirect(urllib.request.HTTPRedirectHandler):
     """页面跳转用的宽松版：允许跳到白名单内的另一个域名。
 
-    抖音短链就是 v.douyin.com → www.douyin.com/video/…，跨了 host 但仍是自家域名；
+    抖音短链就是 v.douyin.com → iesdouyin.com/share/video/…，跨了 host 但仍是自家域名；
     下载直链用上面那个严格版（CDN 不该带着 Referer/授权乱跳）。
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check_url(newurl)
+        _check_url(newurl, page=True)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -197,15 +227,31 @@ def _inside(path, root):
         return False
 
 
-def resolve_redirect(url, timeout=15):
-    """短链（v.douyin.com/xxx）跟到最终页面。失败就原样返回。"""
+def resolve_page(url, timeout=15):
+    """把短链跟到最终页面。返回 (最终地址, 首屏 HTML, 错误说明)。
+
+    短链（v.douyin.com/xxx）要先跳到 iesdouyin.com/share/video/<id>/ 才带 id。
+    这个函数以前把异常全吞掉、只回原地址，于是「跳转失败」和「链接本来就没 id」
+    被报成同一句话，排查方向从一开始就是错的。现在把失败原因一起带出去。
+    """
+    target = as_url(url)
     try:
-        _check_url(url)
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": url})
+        _check_url(target, page=True)
+        req = urllib.request.Request(target, headers={"User-Agent": UA, "Referer": target})
         with _PAGE_OPENER.open(req, timeout=timeout) as r:
-            return r.geturl() or url
-    except Exception:
-        return url
+            final = r.geturl() or target
+            try:
+                head = r.read(256 * 1024).decode("utf-8", "replace")
+            except Exception:
+                head = ""
+            return final, head, None
+    except Exception as exc:
+        return target, "", str(exc) or exc.__class__.__name__
+
+
+def resolve_redirect(url, timeout=15):
+    """短链（v.douyin.com/xxx）跟到最终页面。失败就返回补好 scheme 的原地址。"""
+    return resolve_page(url, timeout=timeout)[0]
 
 
 def aweme_id_of(url):
@@ -214,6 +260,23 @@ def aweme_id_of(url):
         return m.group(1)
     m = re.search(r"modal_id=(\d{8,})", url)
     return m.group(1) if m else None
+
+
+_ID_IN_HTML = (
+    re.compile(r'"(?:aweme_id|awemeId|itemId|item_id)"\s*:\s*"?(\d{8,})'),
+    re.compile(r"/share/(?:video|note)/(\d{8,})"),
+    re.compile(r"/video/(\d{8,})"),
+)
+
+
+def aweme_id_from_html(html):
+    """分享页有时把 id 放在页面里而不是地址栏（跳转被拦、成落地页时）。
+    地址里没有 id 就再读一遍首屏 HTML，别把「地址栏没 id」当成「没有 id」。"""
+    for pattern in _ID_IN_HTML:
+        m = pattern.search(html or "")
+        if m:
+            return m.group(1)
+    return None
 
 
 def _pick_play_url(detail):
@@ -383,6 +446,31 @@ def _fetch_detail(driver, url, final_url, aid):
     return raw, page_url, aid
 
 
+def _resolve_douyin(url):
+    """短链 → (最终地址, aweme id, 跳转失败原因)。地址栏里没有就再读一遍首屏 HTML。"""
+    final_url, head, err = resolve_page(url)
+    aid = aweme_id_of(final_url) or aweme_id_from_html(head)
+    return final_url, aid, err
+
+
+def _no_id_error(url, final_url, err):
+    """「跳转失败」和「链接本来就没有 id」分开报：这两种的修法完全不同。
+
+    以前两条都报成「短链可能没跳转成功，换成 www.douyin.com/video/<id>」，
+    而实际撞墙的是网络/白名单，照着提示换链接也一样失败。
+    """
+    if err:
+        return FetchError(
+            "短链没跳成功，拿不到视频 id：%s → %s（%s）。"
+            "先确认这台机器能打开 douyin.com（代理、DNS、防火墙都会拦掉这一跳）；"
+            "也可以让用户直接给 www.douyin.com/video/<id> 这种带 id 的完整链接，"
+            "或者把视频下到本地用 `vsum <文件>`。" % (url, final_url, err))
+    return FetchError(
+        "这个链接里没有视频 id：%s（跟到了 %s）。抖音短链要先跳到 "
+        "iesdouyin.com/share/video/<id> 才带 id；让用户把分享文本整段粘过来，"
+        "或直接给含 /video/<id> 的链接。" % (url, final_url))
+
+
 def douyin(url, out_dir, browser=None, dry_run=False, headless=None, profile=None, force=False):
     """返回 dict（写进 play.json）。dry_run 时只打印计划，不起浏览器。
 
@@ -391,23 +479,25 @@ def douyin(url, out_dir, browser=None, dry_run=False, headless=None, profile=Non
     from . import browser as browser_mod
 
     if dry_run:
-        final_url = resolve_redirect(url)
-        aid = aweme_id_of(final_url)
+        final_url, aid, err = _resolve_douyin(url)
         return {"ok": True, "dry_run": True, "kind": "douyin", "url": final_url, "awemeId": aid,
-                "browser": browser or "auto",
+                "browser": browser or "auto", "resolveError": err,
                 "note": "默认起可见窗口过风控；--headless 是可选加速"}
     if not force:
         prev = _reusable(out_dir, url)
         if prev:
             return _reuse_result(prev, url, out_dir)
 
-    final_url = resolve_redirect(url)
-    aid = aweme_id_of(final_url)
+    final_url, aid, err = _resolve_douyin(url)
     if not aid:
-        raise FetchError("从 URL 里没认出视频 id：%s（短链可能没跳转成功，换成 www.douyin.com/video/<id>）" % final_url)
+        raise _no_id_error(url, final_url, err)
 
     driver, kind = browser_mod.open_browser(prefer=browser, headless=headless, profile=profile)
     print("浏览器：%s（profile %s）" % (kind, browser_mod.profile_dir(profile)), flush=True)
+    moved = browser_mod.profile_fallback(profile)
+    if moved:
+        print("  warn: %s 不可写，登录态改存 %s（换目录等于要重新扫码；想固定用 --profile）"
+              % moved, flush=True)
     try:
         last = None
         raw = page_url = None
@@ -502,6 +592,8 @@ def ytdlp(url, out_dir, dry_run=False):
 
 def run(url, out_dir, browser=None, dry_run=False, headless=None, profile=None, force=False):
     """抓取入口。force=False 时同一个链接重跑会复用 out_dir 里已有的视频。"""
+    # 分享文本里粘出来的链接通常没有 scheme：先补全，后面所有调用都按完整 URL 走
+    url = as_url(url)
     kind = detect(url)
     if kind is None:
         # 先认链接再建目录：不认识的链接不该在磁盘上留一个空目录

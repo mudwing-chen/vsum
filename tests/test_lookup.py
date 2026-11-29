@@ -103,6 +103,31 @@ check("--context 带出相邻段",
       len(marked) == 1 and len(neighbors) >= 1 and "20 美元" in "\n".join(neighbors),
       text)
 
+# 修过词之后：find 默认读 segments.fixed.json，否则 §5 一执行，§3 的自检必然假报警
+fw = os.path.join(work, "fixed")
+os.makedirs(fw)
+with open(os.path.join(fw, "segments.json"), "w", encoding="utf-8") as fh:
+    json.dump({"segments": [{"start": 192.0, "end": 195.0, "text": "这是曲线你和的问题"}]},
+              fh, ensure_ascii=False)
+with open(os.path.join(fw, "segments.fixed.json"), "w", encoding="utf-8") as fh:
+    json.dump({"segments": [{"start": 192.0, "end": 195.0, "text": "这是曲线拟合的问题"}]},
+              fh, ensure_ascii=False)
+buf = io.StringIO()
+with redirect_stdout(buf):
+    rc = lookup.find_main([fw, "曲线拟合"])
+text = buf.getvalue()
+check("fix 之后 find 命中修正稿", rc == 0 and "[03:12]" in text, text)
+check("find 报出搜的是哪个文件", "segments.fixed.json" in text, text)
+buf, err = io.StringIO(), io.StringIO()
+with redirect_stdout(buf), redirect_stderr(err):
+    rc = lookup.find_main([fw, "曲线拟合", "--raw"])
+check("--raw 才是原稿（此时应未命中）", rc == 1, (rc, buf.getvalue()))
+buf = io.StringIO()
+with redirect_stdout(buf):
+    rc = lookup.find_main([fw, "曲线拟合", "--json"])
+check("--json 说明读了哪个文件",
+      json.loads(buf.getvalue())["segments"] == "segments.fixed.json", buf.getvalue())
+
 
 # 别人给的产物目录：manifest.input.path 可以指向任意文件，不能照单全收
 import hashlib  # noqa: E402
@@ -129,6 +154,35 @@ with open(os.path.join(pts, "manifest.json"), "w", encoding="utf-8") as fh:
                          "sha256": hashlib.sha256(b"x" * 100).hexdigest()}}, fh)
 check("sha256 对得上就认",
       lookup._source_media(pts)[0] == secret, lookup._source_media(pts))
+
+# 输入的三种记录方式都要能还原：文件名、绝对路径、以及「相对的原始路径」。
+# 第三种是真实踩到的：命令行给 out/clip.mp4，manifest 就记 out/clip.mp4，
+# 只按「相对产物目录」解释会指到 out/e2e2/out/clip.mp4，找不到就退到 audio.wav，
+# 抽帧报「一帧都没抽出来」、剪片剪出无声文件。
+from vsum import manifest as manifest_mod  # noqa: E402
+
+work2 = mkdtemp()
+outdir = os.path.join(work2, "out", "case")
+os.makedirs(outdir)
+media = os.path.join(work2, "clip.mp4")
+with open(media, "wb") as fh:
+    fh.write(b"v" * 2048)
+check("目录内记文件名",
+      manifest_mod._display(os.path.join(outdir, "video.mp4"), outdir) == "video.mp4")
+check("目录外记绝对路径",
+      manifest_mod._display(media, outdir) == os.path.abspath(media),
+      manifest_mod._display(media, outdir))
+check("文件名能还原", lookup.resolve_input(outdir, {"path": "clip.mp4"}) is None, "不在目录里就该 None")
+check("绝对路径能还原", lookup.resolve_input(outdir, {"path": media}) == media)
+_old = os.getcwd()
+try:
+    os.chdir(work2)
+    check("相对的原始路径能还原",
+          lookup.resolve_input(outdir, {"path": os.path.join("clip.mp4")}) ==
+          os.path.abspath("clip.mp4"),
+          lookup.resolve_input(outdir, {"path": "clip.mp4"}))
+finally:
+    os.chdir(_old)
 
 # clip：没有原视频时必须明确报错，而不是剪出个空文件
 buf, err = io.StringIO(), io.StringIO()

@@ -204,6 +204,150 @@ def best_line(text, transcript):
     return max(lines, key=lambda ln: ratio(ln, transcript))
 
 
+# 逐字对齐用的分词：拉丁词一串、数字（带小数点）一串、每个汉字各算一个。
+# 不能直接用字符比：中英混排时 SequenceMatcher 会把「Vibe」和「Web」对齐成
+# 「V」+ 一堆插入的字符，差异片段碎成单字，反而认不出来。
+TOKEN_ANY = re.compile(r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[\u3400-\u9fff]")
+_NUM = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+_ALNUM = re.compile(r"[A-Za-z0-9._-]")
+
+
+def _token_spans(text):
+    return [(m.start(), m.end(), m.group(0).lower()) for m in TOKEN_ANY.finditer(text or "")]
+
+
+def _run_chars(tokens, lo, hi):
+    return sum(len(t[2]) for t in tokens[max(0, lo):max(0, hi)])
+
+
+def _glue_numbers(a, b, sa, ea, sb, eb):
+    """把紧跟在差异片段后面的数字并进来。
+
+    转写会把「Opus 5.5」听成一个词「OBS5.5」；只换字母部分会得到「opus5.5」
+    （空格丢了）。数字两边对得上，就一起换。
+    """
+    if ea >= len(a):
+        return sa, ea, sb, eb
+    ma = re.match(r"\s*(" + _NUM.pattern + r")", a[ea:])
+    if not ma:
+        return sa, ea, sb, eb
+    mb = re.match(r"\s*" + re.escape(ma.group(1)), b[eb:])
+    if not mb:
+        return sa, ea, sb, eb
+    return sa, ea + ma.end(), sb, eb + mb.end()
+
+
+def context_diffs(transcript, frame_line, anchor_min=2, max_span=10):
+    """同一句里只有中间一小段不同：把不同的那一段当候选。
+
+    画面「Vibe 知识大赏」/ 转写「Web知识大赏」：形状相似度 0.55，Soundex 一个
+    W100 一个 V100，前三条通道全都够不到——但「知识大赏」四个字一模一样。
+    「OBS5.5」/「opus 5.5」同理。上下文一致比「词本身像不像」更可靠，
+    因为它同时约束了位置和边界。
+
+    返回 [(转写里的写法, 画面上的写法, 是否可采用)]。
+    """
+    import difflib
+
+    a = transcript or ""
+    b = frame_line or ""
+    if not a or not b or a == b:
+        return []
+    if ratio(a, b) < 0.5:      # 两句根本不是同一句，局部相同不足以当证据
+        return []
+    at, bt = _token_spans(a), _token_spans(b)
+    if len(at) < 2 or len(bt) < 2:
+        return []
+    sm = difflib.SequenceMatcher(None, [t[2] for t in at], [t[2] for t in bt], autojunk=False)
+    out = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        if i2 - i1 == 0 or j2 - j1 == 0:    # 纯增删：没有「这一处写法」可言
+            continue
+        # 上下文有多长：差异左右两侧各看两个词，取较长的一侧
+        anchor = max(_run_chars(at, i1 - 2, i1), _run_chars(at, i2, i2 + 2))
+        if anchor < anchor_min:
+            continue
+        sa, ea = at[i1][0], at[i2 - 1][1]
+        sb, eb = bt[j1][0], bt[j2 - 1][1]
+        sa, ea, sb, eb = _glue_numbers(a, b, sa, ea, sb, eb)
+        left = a[sa:ea].strip()
+        right = b[sb:eb].strip()
+        if not left or not right or left == right or _trivial(left, right):
+            continue
+        if len(left) > max_span or len(right) > max_span:
+            continue
+        if left.lower() in STOP and right.lower() in STOP:
+            continue
+        # 词数也要对得上：词数不同的对齐不可靠（「订10」→「20」这种），直接不要
+        if len(_token_spans(left)) != len(_token_spans(right)):
+            continue
+        # 数字别自动改：「10万」→「20万」在画面上常常只是实时计数，不是读音错误；
+        # 两边的数字串对不上就只报不改
+        same_digits = sorted(re.findall(r"[0-9]+", left)) == sorted(re.findall(r"[0-9]+", right))
+        applicable = len(left) >= 2 and len(right) >= 2 and same_digits
+        out.append((left, right, applicable))
+    return out
+
+
+def context_candidates(pairs):
+    """把「同上下文换词」的差异聚成候选：同一处在多帧成立才更可信。"""
+    agg = {}
+    for p in pairs:
+        for a, b, ok in p.get("context") or []:
+            key = (a, b)
+            cur = agg.get(key)
+            if cur:
+                cur["hits"] += 1
+                cur["times"].append(p["sec"])
+                cur["applicable"] = cur["applicable"] and ok
+            else:
+                agg[key] = {"surface": a, "canonical": b, "hits": 1,
+                            "times": [p["sec"]],
+                            "ratio": round(p.get("similarity") or 0, 3),
+                            "why": "context", "kind": "context", "applicable": ok}
+    return list(agg.values())
+
+
+def _alpha_num(tok):
+    """把一个词拆成（字母部分, 数字部分, 有没有数字）。OBS5.5 -> (obs, 55, True)。"""
+    alpha = "".join(re.findall(r"[A-Za-z]+", tok or "")).lower()
+    nums = re.findall(r"[0-9]+(?:\.[0-9]+)*", tok or "")
+    return alpha, "".join(n.replace(".", "") for n in nums), bool(nums)
+
+
+def version_tokens(frame_text, vocab):
+    """画面「Opus 5.5」/ 转写「OBS5.5」：数字串一样、字母读音一样，就是同一个东西。
+
+    这条通道**不要求整句像**：标题卡常常是一整句英文（Introducing Claude Opus 5.5），
+    台词里只念了型号；整句相似度太低，前面几条通道全都够不到。
+    另一条必要条件是「画面上是两个词、转写粘成一个」，所以先试相邻两词的拼接。
+    """
+    # 画面这一侧要连数字一起取词：「Opus 5.5」的 5.5 不是拉丁词，用 TOKEN 会漏掉。
+    # 保留原大小写（canonical 要写回正文），比较时 _alpha_num 自己会转小写。
+    toks = [m.group(0) for m in TOKEN_ANY.finditer(frame_text or "")]
+    cands = list(toks)
+    for i in range(len(toks) - 1):
+        # 用空格拼：画面是「Opus 5.5」，写回正文也该有那个空格
+        cands.append(toks[i] + " " + toks[i + 1])
+    out = []
+    for surface in vocab:
+        ta, tn, has = _alpha_num(surface)
+        if not has or len(ta) < 3 or not tn:
+            continue
+        for fc in cands:
+            fa, fn, _ = _alpha_num(fc)
+            if len(fa) < 3 or fn != tn or fa == ta:
+                continue
+            if phonetics.soundex(fa) != phonetics.soundex(ta):
+                continue
+            out.append({"canonical": fc, "surface": surface,
+                        "ratio": round(ratio(fa, ta), 3), "why": "version"})
+            break
+    return out
+
+
 def cjk_candidates(pairs):
     """把逐字差异聚成中文候选：{转写里的写法 -> 画面上的写法}。
 
@@ -370,14 +514,14 @@ def run(path, out_dir=None, every=None, times=None, limit=24, quiet=False):
         with open(man_path, encoding="utf-8") as fh:
             man = json.load(fh)
     info = man.get("input") or {}
-    video = info.get("path")
-    if video and not os.path.isabs(video):
-        video = os.path.join(path, video)      # 新 manifest 只记文件名
-    if video and os.path.isfile(video):
-        from .lookup import _trusted_input
+    video = None
+    if info.get("path"):
+        from .lookup import _trusted_input, resolve_input
         # 别人给的产物目录里，manifest.input.path 可以指向任意文件；
         # 目录外只有在 sha256 对得上时才认（不匹配会抛 ValueError -> 退出码 2）
-        video = _trusted_input(path, video, info.get("sha256"))
+        video = resolve_input(path, info)
+        if video:
+            video = _trusted_input(path, video, info.get("sha256"))
     if not video or not os.path.exists(video):
         for name in ("video.mp4", "audio.wav"):
             cand = os.path.join(path, name)
@@ -414,6 +558,7 @@ def run(path, out_dir=None, every=None, times=None, limit=24, quiet=False):
         if seg is not None and r < 0.6:
             seg = None
         tr_text = (seg or {}).get("text") or ""
+        line = best_line(text, tr_text) if seg else ""
         # 拉丁词只看「这几秒说的话」，别看全片词表：标题卡比台词晚一两秒出现
         window = local_vocab(segments, t)
         pairs.append({
@@ -424,15 +569,26 @@ def run(path, out_dir=None, every=None, times=None, limit=24, quiet=False):
             "match_sec": float(seg["start"]) if seg else None,
             "similarity": round(r, 3) if seg else 0.0,
             "transcript": tr_text,
-            "diffs": char_diff(tr_text, best_line(text, tr_text)) if (seg and r >= 0.75) else [],
-            "suggestions": suggest(text, window) + near_tokens(text, window),
+            "diffs": char_diff(tr_text, line) if (seg and r >= 0.75) else [],
+            "suggestions": (suggest(text, window) + near_tokens(text, window)
+                            + version_tokens(text, window)),
+            # 上下文通道的门槛比逐字差异低：它靠「前后一样」锚定，不靠整句相似度
+            "context": context_diffs(tr_text, line) if (seg and r >= 0.5) else [],
         })
+
+    # 同上下文换词：中英都能抓，位置和边界由「前后一样」保证。
+    # 先算它，是为了让单词级的拉丁候选给它让位——它带着完整词和空格，
+    # 写回正文更合适（「OBS5.5」→「Opus 5.5」而不是「OBS」→「Opus」）。
+    ctx_items = context_candidates(pairs)
+    ctx_surfaces = {c["surface"].strip().lower() for c in ctx_items}
 
     cands = {}
     for p in pairs:
         # 拉丁词不需要整句对得上：画面里出现 Vibe、台词里是 Wipe，就是该报的候选。
         # 它靠时间窗锚定，而不是靠整句相似度。
         for c in p["suggestions"]:
+            if c["surface"].strip().lower() in ctx_surfaces:
+                continue
             key = (c["surface"], c["canonical"].lower())
             item = cands.get(key)
             if item:
@@ -455,6 +611,17 @@ def run(path, out_dir=None, every=None, times=None, limit=24, quiet=False):
         else:
             cands[key] = c
 
+    # 同上下文换词：中英都能抓，位置和边界由「前后一样」保证
+    for c in ctx_items:
+        key = (c["surface"], c["canonical"])
+        item = cands.get(key)
+        if item:
+            item["hits"] += c["hits"]
+            item["times"].extend(c["times"])
+            item["applicable"] = item.get("applicable", True) and c["applicable"]
+        else:
+            cands[key] = c
+
     doc = {
         "schema": 1,
         "engine": engine,
@@ -470,6 +637,13 @@ def run(path, out_dir=None, every=None, times=None, limit=24, quiet=False):
         print("画面与转写对照 %d 处，候选修正 %d 条 -> %s"
               % (len(pairs), len(doc["candidates"]), json_path))
         print("对照表 -> %s" % md_path)
+        if not doc["candidates"]:
+            # 0 条不是「没问题」，只是这五条通道都没够到。别让 agent 以为闭环了。
+            print("  note: 候选 0 条 ≠ 没有错词。五条通道（形状/读音/逐字/上下文/型号）都只认"
+                  "「画面和转写对得上同一句」；下面是人工兜底：")
+            print("    1) 打开 ocr.md 的「逐帧对照」，自己比对画面文字和转写")
+            print("    2) 写一份词表，再让它改：vsum fix <out> --terms <词表.json> --apply --apply-medium")
+            print("    3) 覆盖不到的帧再加抽：vsum ocr <out> --every 15")
     return doc
 
 
@@ -484,15 +658,22 @@ def _report(doc):
                   "|---|---|---|---|---|---|"]
         for c in doc["candidates"]:
             times = ", ".join(mmss(t) for t in c["times"][:3])
-            kind = "英文" if c.get("kind", "latin") == "latin" else "中文"
+            kind = {"latin": "英文", "cjk": "中文"}.get(c.get("kind", "latin"), "同上下文")
             if c.get("applicable") is False:
-                kind += "（单字，仅参考）"
+                kind += "（仅参考，不自动改）"
             lines.append("| %s | %s | %s | %.2f | %d | %s |"
                          % (c["surface"], c["canonical"], kind, c["ratio"], c["hits"], times))
         lines.append("")
         lines.append("> 这些只是候选。`vsum fix out/ --from-ocr out/ocr.json` 会把它们并进本次修正："
                      "同一处在 ≥2 帧都成立才自动改，单次出现的只报不改。")
         lines.append("")
+    else:
+        lines += ["## 一、候选修正：0 条\n",
+                  "> 0 条不等于没有错词：五条通道（形状 / 读音 / 逐字 / 同上下文 / 型号）都要求",
+                  "> 「画面和转写对得上同一句」，标题卡和口播错位时就够不到。",
+                  "> 兜底：照「逐帧对照」自己比对，写一份词表",
+                  "> （`{\"terms\":[{\"canonical\":\"曲线拟合\",\"variants\":[{\"surface\":\"曲线你和\"}]}]}`）",
+                  "> 再 `vsum fix out/ --terms 词表.json --apply --apply-medium`。", ""]
     lines += ["## 二、逐帧对照（画面上的拼写是权威的）\n"]
     for p in doc["ocr_pairs"]:
         head = "### %s  `%s`（OCR 置信 %.2f）" % (mmss(p["sec"]), p["frame"], p["score"])
@@ -507,6 +688,9 @@ def _report(doc):
         if p.get("diffs"):
             lines.append("- 逐字差异：%s" % "；".join(
                 "「%s」→「%s」" % (a or "∅", b or "∅") for a, b in p["diffs"]))
+        if p.get("context"):
+            lines.append("- 同上下文差异：%s" % "；".join(
+                "「%s」→「%s」" % (a, b) for a, b, _ in p["context"]))
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -522,6 +706,14 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="stdout 只打一行 ocr.json")
     args = ap.parse_args(argv)
     times = [float(x) for x in re.split(r"[,\s]+", args.times) if x.strip()] if args.times else None
+
+    if args.out:
+        from .cli import _report_moved_out, ensure_out_dir
+
+        want = args.out
+        args.out, moved = ensure_out_dir(args.out)
+        if moved:
+            _report_moved_out(want, args.out, moved)
 
     doc = run(args.path, args.out, args.every, times, args.limit, quiet=args.json)
     if args.json:

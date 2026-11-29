@@ -14,14 +14,19 @@ SCHEMA = 1
 
 
 def _display(path, out_dir):
-    """产物目录内的路径记文件名；目录外的保留原样（那是用户的输入，定位需要它）。"""
+    """产物目录内的路径记文件名；目录外的记绝对路径。
+
+    目录外只记相对路径会变成「相对谁？」：命令行给的是 `out/clip.mp4`，写进 manifest 后
+    `vsum ocr` 会把它当成「产物目录里的 clip.mp4」，找不到就默默退到 audio.wav，
+    最后报「一帧都没抽出来」——错在记录，报在抽帧。
+    """
     try:
         if os.path.commonpath([os.path.abspath(path), os.path.abspath(out_dir)]) == \
                 os.path.abspath(out_dir):
             return os.path.basename(path)
     except (ValueError, OSError):
         pass
-    return path
+    return os.path.abspath(path)
 
 
 def sha256_file(path, chunk=1 << 20):
