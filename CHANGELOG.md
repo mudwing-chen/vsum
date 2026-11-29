@@ -2,6 +2,32 @@
 
 按「会改变产物」和「只是更方便」两类记。版本号遵循语义化版本。
 
+## 0.6.3 — 2026-11-29
+
+把 skill 从「一份写得不错的手册」修成**符合标准的 bundle**，并且让它在 CI 里能自证没坏。
+
+### skill 格式
+
+- frontmatter 按 DSH 本地 skill 契约改：`name` / `description` 必填，补上路由用的 `whenToUse`；
+  把 `license: MIT` 这类生态外的键收进 `metadata:`（`version` / `license` / `homepage` /
+  `install` / `cli` / `platforms`）。`name` 保持 kebab-case 且与目录同名。
+- bundle 只留标准资源：`SKILL.md` + `references/`。安装副本里的 `README.md`（与仓库重复）
+  和 `legacy/SKILL-99ee8bc.md`（旧版快照，git 里有）删除。
+- `references/cli.md` 指向 `../README.md` 的相对链接改成仓库 URL：拷到 `~/.dsh/skills/` 之后
+  那个文件不存在（bundle 不再带 README）。
+
+### 手册内容
+
+- 新增 §9「这个 skill 还灵不灵」：三条命令 + 一段 30–60 秒样本的端到端自检，逐项写期望。
+- §5 补 `vsum audit` / `vsum mine` 的入口（词表体检、挖同音变体），链到 `references/terms.md`。
+- §0 写明前置条件 `vsum >= 0.6.2`，以及「装成 PyPI 上那个 vsum」怎么认。
+
+### 测试
+
+- 新增 `tests/test_skill.py`：frontmatter 必填/可选键、kebab-case 与目录同名、description
+  单行不超长、`metadata.version` 与包版本一致、正文 ≤500 行、所有相对链接落地、
+  手册里提到的每个 `vsum <子命令>` 都真实存在、安装副本只有标准条目且与仓库逐字节一致。
+
 ## 0.6.2 — 2026-11-29
 
 一个 agent 拿着 SKILL.md 在沙箱里真跑了一条视频，把「手册说的」和「实际撞的墙」摊开了。

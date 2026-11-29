@@ -1,16 +1,33 @@
 ---
 name: vsum
-description: 视频/音频 → 可逐秒引用的逐字稿 + 带出处的摘要。用户给出本地视频/音频文件，或抖音/B站/YouTube 链接，要求转写、总结、提炼要点、核对专有名词时使用。
-license: MIT
+description: 视频/音频 → 可逐秒引用的逐字稿 + 带出处的摘要，专名用画面 OCR 核对。给出本地文件或抖音/B站/YouTube 链接、要转写或提炼要点时使用。Video/audio to a timestamped transcript with per-bullet provenance.
+whenToUse: 用户给出视频或音频（本地文件、抖音短链/视频页、B站、YouTube 链接），要求转写、出字幕、总结、提炼要点、问「这句话在第几秒」、把那一段剪出来听，或核对专有名词/产品名/版本号时。
+metadata:
+  version: "0.6.3"
+  license: MIT
+  homepage: https://github.com/mudwing-chen/vsum
+  install: pip install -e . 或 uv tool install "vsum-cli @ git+https://github.com/mudwing-chen/vsum"
+  cli: vsum >= 0.6.2
+  platforms: macOS / Linux / Windows
 ---
 
 # vsum
 
-给 agent 的操作手册：怎么跑、先定什么、按什么顺序读、什么算成功、失败了怎么办。
-参数表、产物清单、退出码表在 [references/cli.md](references/cli.md)，单个命令用 `vsum help <命令>`。
+视频/音频 → **可逐秒引用的逐字稿** + **每条带出处的摘要**。本体是一个 CLI，这个 skill 是它的
+agent 手册：怎么跑、先定什么、按什么顺序读、什么算成功、失败了怎么办。
+
+```bash
+vsum <文件|链接> -o out/<短名>      # 转写 + 导出 + 抽取式摘要
+vsum find out/ "关键词"             # 这句话在第几秒
+vsum clip out/ 03:41 -o clip.mp4    # 把那一秒剪出来听
+```
 
 范围：转写、字幕、带出处的摘要、专名核对。**不翻译、不做说话人分离、不烧字幕**；
 摘要只保证「每条有出处」，不保证「摘得对」——这些别答应用户。
+
+查表去这里：参数/产物/退出码 [references/cli.md](references/cli.md)，平台与风控
+[references/platform.md](references/platform.md)，专名与 OCR [references/terms.md](references/terms.md)，
+依赖与故障 [references/troubleshoot.md](references/troubleshoot.md)；单个命令 `vsum help <命令>`。
 
 ## 0. 开工前：确认是哪个 vsum
 
@@ -45,13 +62,14 @@ vsum <文件> -o "D:/vsum/<短名>"     # 建议：先给非系统盘
 - 转写完成后 `video.mp4` / `audio.wav` 可以删，`segments.json` 留着就能复用（重跑只重抽音频）——
   空间紧时主动这么建议。
 
-
 ## 2. 主路径
 
 ```bash
 vsum <文件> -o out/<名>/        # 本地文件
 vsum "<链接>" -o out/<名>/      # 抖音/B站/YouTube，需要 [browser,yt]
 ```
+
+`<名>` 用内容相关的英文或拼音，别用中文长标题（路径、日志、跨平台都更省事）。
 
 **无声、纯音乐、全程没人说话的素材不要跑**：VAD 会把整段过滤掉，结果是 0 段 + 退出 4。
 先确认有音轨；没有就直接告诉用户这件事做不了（要字幕只能人工听写）。
@@ -60,7 +78,7 @@ vsum "<链接>" -o out/<名>/      # 抖音/B站/YouTube，需要 [browser,yt]
 必须是 https 或本机 http（vsum 会拒绝其它目标与跨主机重定向）。key 用环境变量
 `VSUM_LLM_KEY`，不要写进命令行。
 
-### 抖音链接
+### 2.1 抖音链接
 
 ```bash
 vsum fetch "v.douyin.com/UIknNpXybIU/" -o out/x     # 不带 https:// 也认（分享文本里就是这样）
@@ -90,7 +108,6 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 - 扫码失败、超时或一直风控：请用户把手上的视频下到本地，然后走 `vsum <文件>`。
   不要连续重试——风控越试越久。
 
-
 ## 3. 收尾判据
 
 1. 退出码 0。非 0 按 [references/cli.md](references/cli.md) 的码表处置，别猜（2 输入错、3 缺依赖、
@@ -105,7 +122,6 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 6. 顺序：**先 §5 改词，再回来看 §3**。§3.5 的判据和 §5 的改词是同一份真相的两个视角，
    反过来做就会自己跟自己打架。
 
-
 ## 4. 读什么、怎么读
 
 先看 `result.json`（判据都在这），再决定读不读 `summary.md`。
@@ -116,7 +132,6 @@ vsum login douyin            # 会打开可见的 Chrome/Edge 窗口等扫码，
 
 `summary.fragments` 数的是**悬空半句**：以逗号 / 顿号 / `的` / `随着` / `在于` 这类词收尾的要点。
 它字数够、也带时间戳，但不是一句话——只数长度会放行「随着OBS5.5的发布,」这种开头就断的句子。
-
 
 - `transcript.md`：结论以它为准。每段一行，`[mm:ss]` 是引用锚点（满一小时 `[H:MM:SS]`）；
   `⚠` 是低置信段（全片 `avg_logprob` 最低的一批，约 10%，同分整组进或整组不进），引用前先核对。
@@ -155,8 +170,9 @@ vsum export --segments out/segments.fixed.json -o out2/
 
 OCR 给的是候选，判断在人。真实一轮的实测：7 帧、画面真值抓得很准、候选 0 条，
 最后靠手写词表补了 14 处——这正是为什么 0 条必须当成「还没查」而不是「查完了」。
-细节见 [references/terms.md](references/terms.md)。
 
+改完词还有两个只读命令可用：`vsum audit out/`（词表命中体检）和 `vsum mine out/`（挖词表外
+的同音变体，只报不改）。细节与词表结构见 [references/terms.md](references/terms.md)。
 
 ## 6. 重写摘要
 
@@ -203,18 +219,44 @@ vsum fetch "<链接>" -o out/x         # 只下载，不转写
 | `没有识别到任何语音` | 退出 4：静音/纯音乐，或 VAD 太严；`--vad-threshold` 或 `--no-vad` 再试 |
 | `find` 没命中但摘要里明明有 | 改过词之后搜的是 `segments.fixed.json`；要查原稿加 `--raw`（顺序：先 §5 改词，再 §3.5 自检） |
 
+## 9. 这个 skill 还灵不灵：三条命令自检
 
-更多：[references/troubleshoot.md](references/troubleshoot.md)（依赖与故障）、
-[references/platform.md](references/platform.md)（浏览器、登录、风控、批量）、
-[references/cli.md](references/cli.md)（参数、产物、退出码）。
+换过机器、升过版本、或上一次跑得很怪时，先跑这三条，别带着怀疑往下做：
+
+```bash
+vsum --version                       # 期望 vsum 0.6.2+
+vsum doctor                          # 期望没有 MISSING；device / model / ffmpeg 三行是关键
+vsum find <任意产物目录> "关键词"      # 期望退出 0 或 1（1 只是没命中），不能是 2/3
+```
+
+端到端只在上面的结果异常时才做，用一段 30–60 秒的真实人声（有字幕/信息卡的更好）：
+
+```bash
+ffmpeg -y -v error -ss 60 -t 40 -i <原视频> -c copy /tmp/clip.mp4
+vsum /tmp/clip.mp4 -o out/smoke --model small
+```
+
+期望四件事同时成立，缺一条就说明这条链路坏了：
+
+| 看什么 | 期望 |
+|---|---|
+| 退出码 | 0 |
+| `out/smoke/result.json` | `ok: true`，`counts.segments > 0`，`summary.fragments` 是数字 |
+| `out/smoke/transcript.md` | 每行以 `[mm:ss]` 开头，中文可读、有标点 |
+| `vsum ocr out/smoke --times 24` | 出 `ocr.md`；候选 0 条也算通过（会打印兜底三步） |
+
+抓取那条链单独验（需要网络和浏览器）：`vsum fetch "v.douyin.com/<任意有效短链>" -o out/p --dry-run`
+应该打印出 aweme id。
 
 ## 文件地图
 
 | 路径 | 内容 |
 |---|---|
-| `vsum/` | Python 包：CLI、抓取、转写、导出、摘要、术语、评测 |
-| `tests/` | 回归测试，零第三方依赖 |
+| `SKILL.md` | 本手册：判据、顺序、失败出口 |
 | `references/cli.md` | 参数表、环境变量、产物、退出码 |
 | `references/platform.md` | 浏览器与平台抓取、风控、批量 |
-| `references/terms.md` | 抽帧核查、词表、`vsum fix` |
+| `references/terms.md` | 抽帧核查、五条通道、词表、`vsum fix` |
 | `references/troubleshoot.md` | 依赖、故障对照、macOS 注意 |
+
+`vsum` 本体（`vsum/` 包、`tests/`、`docs/`）在仓库 https://github.com/mudwing-chen/vsum ，
+本 skill 只带操作手册；命令本身由 `vsum --version` 那条检查确认存在。

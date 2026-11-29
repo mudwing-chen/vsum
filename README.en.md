@@ -282,6 +282,25 @@ vsum falls back to extractive and tells you why.
 - **Not a promise that the summary is right.** Only that every bullet points back to a specific
   second of the transcript.
 
+## Also an agent skill
+
+The repo root is the skill bundle (`SKILL.md` + `references/`), laid out the way DSH and the
+agent-skills convention expect: `name: vsum`, with `description` / `whenToUse` saying when an agent
+should reach for it, and `metadata` carrying the version, license, and install command. Point a
+skill root at it:
+
+```bash
+# Windows: directory junction. macOS / Linux: symlink
+mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"
+ln -s "<repo>" ~/.dsh/skills/vsum
+```
+
+The agent reads `SKILL.md` for decisions and ordering, then opens `references/` for parameters,
+platform fetching, proper-noun handling, and the failure table. `tests/test_skill.py` keeps the
+bundle honest — valid frontmatter, links that resolve, and every `vsum <subcommand>` mentioned in
+the docs actually existing — so **the skill is tested in CI like the code** and cannot quietly
+drift away from the CLI.
+
 ## Platform support
 
 | Platform | Status |

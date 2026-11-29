@@ -329,6 +329,23 @@ vsum mine out/                   # 挖词表外的变体候选（需人工确认
 - **不做在线服务**。没有账号、没有上传、没有额度限制，也没有网页版。
 - **不保证摘要「对」**。只保证每条要点都能回到原文的某一秒。
 
+## 给 agent 用：skill
+
+仓库根就是 skill bundle（`SKILL.md` + `references/`），按 DSH / agent-skills 的目录约定组织：
+`name: vsum`，`description` / `whenToUse` 写的是「什么时候该用它」，`metadata` 里带版本、
+许可证、安装命令。把 skill 根指过来就能被 agent 发现：
+
+```bash
+# Windows：目录联接；macOS / Linux：符号链接
+mklink /J "%USERPROFILE%\.dsh\skills\vsum" "<repo>"
+ln -s "<repo>" ~/.dsh/skills/vsum
+```
+
+agent 先读 `SKILL.md` 拿判据和顺序，需要细节时再翻 `references/`（参数表、平台抓取、
+专名核对、故障对照）。`tests/test_skill.py` 会检查 frontmatter 合规、相对链接落地、
+手册里提到的每个 `vsum <子命令>` 都真实存在——**skill 和代码一样在 CI 里跑**，
+所以它不会悄悄和 CLI 漂开。
+
 ## 平台
 
 | 平台 | 状态 |

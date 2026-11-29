@@ -1,7 +1,7 @@
 # CLI 参考
 
-查表用。SKILL.md 只写决策，参数与码表在这里；两者冲突时以
-`vsum help <命令>` 和 [README.md](../README.md) 为准。
+查表用。SKILL.md 只写决策，参数与码表在这里；两者冲突时以 `vsum help <命令>` 和
+[仓库 README](https://github.com/mudwing-chen/vsum#readme) 为准。
 
 ## 全部命令
 
