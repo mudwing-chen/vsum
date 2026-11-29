@@ -86,7 +86,9 @@ if isinstance(meta, dict):
     check("没有生态外的键", not unknown, unknown)
     name = meta.get("name") or ""
     check("name 是 kebab-case", bool(KEBAB.match(name)), name)
-    check("name 与目录同名", name == os.path.basename(ROOT), (name, os.path.basename(ROOT)))
+    # 仓库根就是这个 bundle，检出目录叫什么由用户决定（git clone url other）；
+    # 「name 与目录同名」只在真的装进 skill 根时才成立，那条在下面按安装路径检查。
+    check("name 是发行名", name == "vsum", name)
     desc = meta.get("description") or ""
     check("description 是单行", "\n" not in desc)
     check("description 不超长", len(desc) <= DESC_MAX, len(desc))
@@ -144,6 +146,7 @@ if os.path.isdir(installed):
     entries = sorted(os.listdir(installed))
     allowed = {"SKILL.md", "references", "scripts", "assets"}
     check("安装副本只有标准条目", set(entries) <= allowed, entries)
+    check("安装后 name 与目录同名", meta.get("name") == "vsum", (meta.get("name"), installed))
     check("安装副本的 SKILL.md 与仓库一致",
           open(os.path.join(installed, "SKILL.md"), encoding="utf-8").read() == text, "内容不同")
 
